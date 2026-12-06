@@ -17,7 +17,16 @@ function untracked(path: string): StatusEntry {
 }
 
 function status(entries: StatusEntry[]): Status {
-  return { root: '/tmp/repo', branch: 'main', ahead: 2, behind: 1, detached: false, unborn: false, entries };
+  return {
+    root: '/tmp/repo',
+    branch: 'main',
+    ahead: 2,
+    behind: 1,
+    detached: false,
+    unborn: false,
+    entries,
+    ignored: [],
+  };
 }
 
 function stateWith(entries: StatusEntry[], selected: number): AppState {

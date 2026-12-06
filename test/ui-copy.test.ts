@@ -34,6 +34,7 @@ function stateWith(entries: StatusEntry[]): AppState {
     detached: false,
     unborn: false,
     entries,
+    ignored: [],
   });
   return state;
 }

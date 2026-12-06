@@ -69,6 +69,8 @@ export function applyStatus(state: AppState, status: Status): void {
   state.selected = selectionAfter(files, path, state.selected);
 }
 
-export async function refresh(cwd: string, state: AppState): Promise<void> {
-  applyStatus(state, await readStatus(cwd));
+export async function refresh(cwd: string, state: AppState): Promise<Status> {
+  const status = await readStatus(cwd);
+  applyStatus(state, status);
+  return status;
 }

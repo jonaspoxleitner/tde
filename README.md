@@ -21,6 +21,7 @@ npm link
 ```sh
 tde git              # review the repository in the current directory
 tde git -C <path>    # review another repository
+tde git --no-watch   # review without filesystem watching
 tde                  # same as `tde git`
 tde git --once       # plain-text status dump, no terminal modes; exits 0, or 1 outside a repo
 ```
@@ -87,6 +88,18 @@ Staged state always comes from `git status`, so a `git add` in another pane show
 
 `p` pulls and `P` pushes. Pulling is `git pull --ff-only`, so a diverged branch is reported instead of being merged: the log view shows git's hint, and the working tree is left untouched. Pushing a branch that has never been pushed sets its upstream to `origin/<branch>` automatically, and the footer reports `pushed N commits` or `already up to date`. Neither operation can prompt: `GIT_TERMINAL_PROMPT=0` and `ssh -o BatchMode=yes` make git fail fast instead of taking over the pane, so credentials have to be set up beforehand (agent, credential helper, or `git` in another pane). Failures show the first line in the footer and the full output in the log view.
 
+## Live updates
+
+The pane watches the repository and refreshes itself, so edits, `git add`, commits, branch switches, and pulls made in another pane or outside the terminal show up without a keypress. `r` still refreshes on demand, and `--no-watch` turns watching off. `--once` never starts a watcher.
+
+A refresh is triggered by worktree changes (file content, creation, deletion, rename) and by repository state changes: `.git/index`, `.git/HEAD`, everything under `.git/refs`, `packed-refs`, and the `MERGE_HEAD`, `REBASE_HEAD`, and `CHERRY_PICK_HEAD` markers of an operation in progress.
+
+Events are debounced: a burst of changes runs one `git status` 250 ms after the last event, and a stream that never settles still refreshes at least once per second. Paths under `.git` never reach the worktree watcher, and editor noise (`*~`, `.#*`, `*.swp`, `*.swx`, `.DS_Store`, `4913`) is dropped. Each status read also hands git's own ignore rules to the watcher, so writes under `node_modules/`, `dist/`, and other ignored paths cause no refresh; a new pattern in `.gitignore` takes effect after the next refresh.
+
+An auto-refresh does not interrupt: the selected file, the diff scroll position, the commit message, `committed <sha>`, and an existing error line survive it. Watch events that arrive while the pane's own git commands (`space`, `a`, `c`, `p`, `P`) are running are deferred, and every reload mutes the watcher for one debounce window, so the pane never runs two `git status` calls at once and its own index writes do not trigger a second refresh. If the file shown in the diff view is deleted, the diff view renders the error line and keeps focus.
+
+Watching fails soft. If the repository cannot be watched, the pane reports `filesystem watching stopped — press r to refresh` and keeps working with `r`.
+
 ## Colors
 
 The palette is pi's own (`okhsl` values from the dark and light themes in
@@ -97,7 +110,7 @@ nothing to configure.
 
 ## Out of scope for v1
 
-Hunk and line staging, branch switching, log and graph views, stash, merge and rebase strategies, force push, amend, multi-line commit messages, browsing unchanged files, filesystem watching, agent integration, a config file, themes, remote or server mode, and Windows.
+Hunk and line staging, branch switching, log and graph views, stash, merge and rebase strategies, force push, amend, multi-line commit messages, browsing unchanged files, agent integration, a config file, themes, remote or server mode, and Windows.
 
 ## Development
 

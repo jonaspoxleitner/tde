@@ -37,10 +37,16 @@ export async function makeRepo(): Promise<Fixture> {
   await writeFile(join(dir, 'modified.txt'), 'one\n');
   await writeFile(join(dir, 'deleted.txt'), 'gone\n');
   await writeFile(join(dir, 'staged.txt'), 'first\n');
+  await writeFile(join(dir, '.gitignore'), 'node_modules/\ndist/\n');
   await mkdir(join(dir, 'sub'), { recursive: true });
   await writeFile(join(dir, 'sub', 'renamed from.txt'), 'moving\n');
   await git(dir, ['add', '-A']);
   await git(dir, ['commit', '-q', '-m', 'fixture base']);
+
+  await mkdir(join(dir, 'node_modules', 'left-pad'), { recursive: true });
+  await writeFile(join(dir, 'node_modules', 'left-pad', 'index.js'), 'module.exports = 1;\n');
+  await mkdir(join(dir, 'dist'), { recursive: true });
+  await writeFile(join(dir, 'dist', 'bundle.js'), 'built\n');
 
   await writeFile(join(dir, 'modified.txt'), 'one\ntwo\n');
   await rm(join(dir, 'deleted.txt'));

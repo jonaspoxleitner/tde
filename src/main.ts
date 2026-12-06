@@ -23,6 +23,7 @@ import {
   unstage,
   type CommitResult,
   type GitResult,
+  type Status,
   type SyncResult,
 } from './git.ts';
 import { clearStatus, createState, refresh, setStatus, type AppState } from './state.ts';
@@ -32,14 +33,17 @@ import { Footer } from './ui/footer.ts';
 import { Header } from './ui/header.ts';
 import { FileList } from './ui/list.ts';
 import { LogPane } from './ui/log.ts';
+import { DEBOUNCE_MS, startWatching, type WatchHandle } from './watch.ts';
 
-const USAGE = 'usage: tde git [--once] [-C <path>]';
+const USAGE = 'usage: tde git [--once] [--no-watch] [-C <path>]';
 const COMMITTED_PREFIX = 'committed ';
+const WATCH_STOPPED = 'filesystem watching stopped — press r to refresh';
 const COMMIT_SHA = /^\[[^\]]+?\b([0-9a-f]{7,40})\]/m;
 const SPACER_MIN_ROWS = 14;
 
 type Options = {
   once: boolean;
+  watch: boolean;
   cwd: string;
 };
 
@@ -71,7 +75,7 @@ function plural(count: number): string {
 }
 
 function parseArgs(argv: readonly string[]): Options {
-  const options: Options = { once: false, cwd: process.cwd() };
+  const options: Options = { once: false, watch: true, cwd: process.cwd() };
   let subcommandSeen = false;
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -79,6 +83,11 @@ function parseArgs(argv: readonly string[]): Options {
 
     if (arg === '--once') {
       options.once = true;
+      continue;
+    }
+
+    if (arg === '--no-watch') {
+      options.watch = false;
       continue;
     }
 
@@ -140,7 +149,7 @@ async function applyTerminalAppearance(tui: TUI): Promise<void> {
   tui.requestRender();
 }
 
-async function runPane(cwd: string, state: AppState): Promise<void> {
+async function runPane(cwd: string, state: AppState, repo: Status, watching: boolean): Promise<void> {
   const terminal = new ProcessTerminal();
   const tui = new TuiAltScreen(terminal);
   tui.setTerminalColorSchemeNotifications(true);
@@ -182,21 +191,69 @@ async function runPane(cwd: string, state: AppState): Promise<void> {
   const log = new LogPane();
 
   let refreshing = false;
+  let busy = 0;
+  let pending = false;
+  let mutedUntil = 0;
+  let watcher: WatchHandle | undefined;
 
-  const reload = async (): Promise<void> => {
+  const stopWatching = (): void => {
+    watcher?.close();
+    watcher = undefined;
+  };
+
+  // A status read can rewrite .git/index, so the watcher stays muted around each reload to avoid a duplicate refresh.
+  const muteWatching = (): void => {
+    mutedUntil = Date.now() + DEBOUNCE_MS;
+  };
+
+  const reload = async (options: { auto?: boolean } = {}): Promise<void> => {
     if (refreshing) return;
     refreshing = true;
 
     try {
-      await refresh(cwd, state);
+      const status = await refresh(cwd, state);
+      watcher?.setIgnoredDirs(status.ignored);
       list.setFiles(state.files, state.staged, state.selected);
-      clearStatus(state);
+      if (options.auto !== true) clearStatus(state);
       if (state.view === 'diff') await diff.reload();
     } catch (error) {
       setStatus(state, 'error', errorMessage(error));
     } finally {
       refreshing = false;
+      muteWatching();
       tui.requestRender();
+    }
+  };
+
+  const handleWatchChange = (): void => {
+    if (Date.now() < mutedUntil) return;
+
+    if (busy > 0) {
+      pending = true;
+      return;
+    }
+
+    void reload({ auto: true });
+  };
+
+  const finishOperation = (): void => {
+    busy -= 1;
+    if (busy > 0) return;
+
+    const flush = pending;
+    pending = false;
+    if (flush === false || Date.now() < mutedUntil) return;
+
+    void reload({ auto: true });
+  };
+
+  const withBusy = async <T>(operation: () => Promise<T>): Promise<T> => {
+    busy += 1;
+
+    try {
+      return await operation();
+    } finally {
+      finishOperation();
     }
   };
 
@@ -205,25 +262,27 @@ async function runPane(cwd: string, state: AppState): Promise<void> {
     fallback: string,
     successMessage: string,
   ): Promise<void> => {
-    let result: GitResult;
+    await withBusy(async () => {
+      let result: GitResult;
 
-    try {
-      result = await operation();
-    } catch (error) {
-      setStatus(state, 'error', errorMessage(error));
+      try {
+        result = await operation();
+      } catch (error) {
+        setStatus(state, 'error', errorMessage(error));
+        tui.requestRender();
+        return;
+      }
+
+      if (result.code !== 0) {
+        setStatus(state, 'error', result.stderr.trim() || result.stdout.trim() || fallback);
+        tui.requestRender();
+        return;
+      }
+
+      await reload();
+      setStatus(state, 'success', successMessage);
       tui.requestRender();
-      return;
-    }
-
-    if (result.code !== 0) {
-      setStatus(state, 'error', result.stderr.trim() || result.stdout.trim() || fallback);
-      tui.requestRender();
-      return;
-    }
-
-    await reload();
-    setStatus(state, 'success', successMessage);
-    tui.requestRender();
+    });
   };
 
   const loadDiff = async (path: string): Promise<string> => {
@@ -262,31 +321,33 @@ async function runPane(cwd: string, state: AppState): Promise<void> {
   };
 
   const runCommit = async (message: string): Promise<void> => {
-    let result: CommitResult;
+    await withBusy(async () => {
+      let result: CommitResult;
 
-    try {
-      result = await commit(cwd, message);
-    } catch (error) {
-      setStatus(state, 'error', errorMessage(error));
+      try {
+        result = await commit(cwd, message);
+      } catch (error) {
+        setStatus(state, 'error', errorMessage(error));
+        tui.requestRender();
+        return;
+      }
+
+      if (result.code !== 0) {
+        setStatus(state, 'error', firstOutputLine(result.output));
+        state.view = 'log';
+        log.open(result.output);
+        tui.setFocus(log);
+        tui.requestRender();
+        return;
+      }
+
+      const sha = COMMIT_SHA.exec(result.output)?.[1];
+      footer.clearMessage();
+      showList();
+      await reload();
+      setStatus(state, 'success', sha === undefined ? 'committed' : `${COMMITTED_PREFIX}${sha}`);
       tui.requestRender();
-      return;
-    }
-
-    if (result.code !== 0) {
-      setStatus(state, 'error', firstOutputLine(result.output));
-      state.view = 'log';
-      log.open(result.output);
-      tui.setFocus(log);
-      tui.requestRender();
-      return;
-    }
-
-    const sha = COMMIT_SHA.exec(result.output)?.[1];
-    footer.clearMessage();
-    showList();
-    await reload();
-    setStatus(state, 'success', sha === undefined ? 'committed' : `${COMMITTED_PREFIX}${sha}`);
-    tui.requestRender();
+    });
   };
 
   let syncing = false;
@@ -302,58 +363,63 @@ async function runPane(cwd: string, state: AppState): Promise<void> {
 
     const aheadBefore = state.ahead;
     const behindBefore = state.behind;
-    let result: SyncResult;
 
     syncing = true;
     setStatus(state, 'neutral', kind === 'pull' ? 'pulling…' : 'pushing…');
     tui.requestRender();
 
     try {
-      result = kind === 'pull' ? await pull(cwd) : await push(cwd);
-    } catch (error) {
-      setStatus(state, 'error', errorMessage(error));
-      tui.requestRender();
-      return;
+      await withBusy(async () => {
+        let result: SyncResult;
+
+        try {
+          result = kind === 'pull' ? await pull(cwd) : await push(cwd);
+        } catch (error) {
+          setStatus(state, 'error', errorMessage(error));
+          tui.requestRender();
+          return;
+        }
+
+        if (result.code !== 0) {
+          const lines = outputLines(result.output);
+
+          if (kind === 'push') {
+            await fetchRemote(cwd).catch(() => {});
+          }
+
+          await reload();
+
+          const hint =
+            state.behind > 0
+              ? 'remote is ahead — pull or merge outside tde'
+              : kind === 'push'
+                ? 'push rejected — retry'
+                : (lines[0] ?? 'pull failed');
+          setStatus(state, 'error', hint);
+
+          if (lines.length > 1) {
+            state.view = 'log';
+            log.open(result.output);
+            tui.setFocus(log);
+          }
+
+          tui.requestRender();
+          return;
+        }
+
+        await reload();
+
+        const moved = kind === 'pull' ? behindBefore : aheadBefore;
+        setStatus(
+          state,
+          'success',
+          moved === 0 ? 'already up to date' : `${kind === 'pull' ? 'pulled' : 'pushed'} ${moved} ${plural(moved)}`,
+        );
+        tui.requestRender();
+      });
     } finally {
       syncing = false;
     }
-
-    if (result.code !== 0) {
-      const lines = outputLines(result.output);
-
-      if (kind === 'push') {
-        await fetchRemote(cwd).catch(() => {});
-      }
-
-      await reload();
-
-      const hint =
-        state.behind > 0
-          ? 'remote is ahead — pull or merge outside tde'
-          : kind === 'push'
-            ? 'push rejected — retry'
-            : (lines[0] ?? 'pull failed');
-      setStatus(state, 'error', hint);
-
-      if (lines.length > 1) {
-        state.view = 'log';
-        log.open(result.output);
-        tui.setFocus(log);
-      }
-
-      tui.requestRender();
-      return;
-    }
-
-    await reload();
-
-    const moved = kind === 'pull' ? behindBefore : aheadBefore;
-    setStatus(
-      state,
-      'success',
-      moved === 0 ? 'already up to date' : `${kind === 'pull' ? 'pulled' : 'pushed'} ${moved} ${plural(moved)}`,
-    );
-    tui.requestRender();
   };
 
   list.setFiles(state.files, state.staged, state.selected);
@@ -374,8 +440,22 @@ async function runPane(cwd: string, state: AppState): Promise<void> {
   );
   tui.setFocus(list);
 
+  muteWatching();
+  if (watching) {
+    watcher = startWatching(repo.root, {
+      onChange: handleWatchChange,
+      onError: () => {
+        stopWatching();
+        setStatus(state, 'error', WATCH_STOPPED);
+        tui.requestRender();
+      },
+    });
+    watcher.setIgnoredDirs(repo.ignored);
+  }
+
   await new Promise<void>((resolve) => {
     const quit = (): void => {
+      stopWatching();
       tui.stop({ preserveScreen: true });
       resolve();
     };
@@ -483,9 +563,10 @@ async function main(argv: readonly string[]): Promise<number> {
   }
 
   const state = createState();
+  let repo: Status;
 
   try {
-    await refresh(options.cwd, state);
+    repo = await refresh(options.cwd, state);
   } catch (error) {
     process.stderr.write(`tde: ${errorMessage(error)}\n`);
     return 1;
@@ -496,7 +577,7 @@ async function main(argv: readonly string[]): Promise<number> {
     return 0;
   }
 
-  await runPane(options.cwd, state);
+  await runPane(options.cwd, state, repo, options.watch);
   return 0;
 }
 

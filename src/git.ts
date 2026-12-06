@@ -34,6 +34,7 @@ export type StatusSummary = {
   detached: boolean;
   unborn: boolean;
   entries: StatusEntry[];
+  ignored: string[];
 };
 
 export type Status = StatusSummary & {
@@ -153,6 +154,7 @@ function entryFromCodes(codes: string, path: string, orig?: string): StatusEntry
 export function parseStatus(raw: string): StatusSummary {
   const records = raw.split('\0');
   const entries: StatusEntry[] = [];
+  const ignored: string[] = [];
   let branch = '';
   let oid = '';
   let ahead = 0;
@@ -193,7 +195,10 @@ export function parseStatus(raw: string): StatusSummary {
     }
 
     const kind = record[0];
-    if (kind === '!') continue;
+    if (kind === '!') {
+      ignored.push(record.slice(2));
+      continue;
+    }
 
     if (kind === '?') {
       entries.push({ path: record.slice(2), index: '?', worktree: '?', untracked: true });
@@ -221,7 +226,7 @@ export function parseStatus(raw: string): StatusSummary {
 
   if (detached) branch = oid.slice(0, 7);
 
-  return { branch, ahead, behind, detached, unborn, entries };
+  return { branch, ahead, behind, detached, unborn, entries, ignored };
 }
 
 export async function repoRoot(cwd: string): Promise<string> {
@@ -235,7 +240,14 @@ export async function repoRoot(cwd: string): Promise<string> {
 
 export async function readStatus(cwd: string): Promise<Status> {
   const root = await repoRoot(cwd);
-  const result = await runGit(root, ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=all']);
+  const result = await runGit(root, [
+    'status',
+    '--porcelain=v2',
+    '-z',
+    '--branch',
+    '--untracked-files=all',
+    '--ignored=matching',
+  ]);
   if (result.code !== 0) {
     throw new GitError(failureMessage('git status failed', result), result.code);
   }

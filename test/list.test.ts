@@ -295,6 +295,7 @@ test('every pane row fits the given width', () => {
     detached: false,
     unborn: false,
     entries,
+    ignored: [],
   });
   state.statusLine = 'fatal: something went wrong while reading the working tree';
   state.statusTone = 'error';

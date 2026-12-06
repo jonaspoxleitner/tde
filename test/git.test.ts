@@ -105,6 +105,22 @@ test('parseStatus keeps unmerged entries', () => {
   assert.deepEqual(status.entries, [{ path: 'conflict.txt', index: 'U', worktree: 'U', untracked: false }]);
 });
 
+test('parseStatus collects ignored paths without adding entries', () => {
+  const status = parseStatus(porcelain(['# branch.head main', '! node_modules/', '! dist/', '? new.txt']));
+
+  assert.deepEqual(status.ignored, ['node_modules/', 'dist/']);
+  assert.deepEqual(status.entries, [{ path: 'new.txt', index: '?', worktree: '?', untracked: true }]);
+});
+
+test('readStatus lists ignored directories of the fixture', async (t) => {
+  const repo = await makeRepo();
+  t.after(repo.cleanup);
+
+  const status = await readStatus(repo.dir);
+
+  assert.deepEqual(status.ignored.sort(), ['dist/', 'node_modules/']);
+});
+
 test('readStatus describes every kind of change in the fixture', async (t) => {
   const repo = await makeRepo();
   t.after(repo.cleanup);
