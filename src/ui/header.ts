@@ -1,0 +1,65 @@
+import { truncateToWidth, visibleWidth, type Component } from '@earendil-works/pi-tui';
+
+import { indexHasChanges } from '../git.ts';
+import type { AppState } from '../state.ts';
+import { accent, label, meta, value, warning } from '../theme.ts';
+
+export const HEADER_HEIGHT = 1;
+
+export type HeaderOptions = {
+  diffPath: () => string | null;
+};
+
+export class Header implements Component {
+  readonly height = HEADER_HEIGHT;
+
+  private readonly state: AppState;
+  private readonly options: HeaderOptions;
+
+  constructor(state: AppState, options: HeaderOptions) {
+    this.state = state;
+    this.options = options;
+  }
+
+  invalidate(): void {}
+
+  render(width: number): readonly string[] {
+    const line = this.state.view === 'diff' ? this.diffLine() : this.listLine(width);
+    return [truncateToWidth(line, width, '…')];
+  }
+
+  private listLine(width: number): string {
+    const branch = this.branchSegment();
+
+    if (this.state.unborn) {
+      const withSuffix = `${branch} ${meta('·')} ${label('no commits yet')}`;
+      return visibleWidth(withSuffix) <= width ? withSuffix : branch;
+    }
+
+    const changed = `${accent(String(this.state.files.length))} ${label('changed')}`;
+    const staged = `${accent(String(this.state.staged.size))} ${label('staged')}`;
+    const withCounts = `${branch} ${meta('·')} ${changed} ${meta('·')} ${staged}`;
+
+    return visibleWidth(withCounts) <= width ? withCounts : branch;
+  }
+
+  private branchSegment(): string {
+    if (this.state.detached) return ` ${warning(`detached at ${this.state.branch}`)}`;
+
+    const ahead = this.state.ahead > 0 ? ` ${accent(`↑${this.state.ahead}`)}` : '';
+    const behind = this.state.behind > 0 ? ` ${accent(`↓${this.state.behind}`)}` : '';
+
+    return ` ${value(this.state.branch)}${ahead}${behind}`;
+  }
+
+  private diffLine(): string {
+    const path = this.options.diffPath();
+    if (path === null) return ` ${value('diff')}`;
+
+    const entry = this.state.files.find((file) => file.path === path);
+    if (entry === undefined) return ` ${value(path)}`;
+
+    const mode = indexHasChanges(entry) ? 'staged' : 'worktree';
+    return ` ${value(path)} ${meta(`· ${mode}`)}`;
+  }
+}

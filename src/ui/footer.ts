@@ -1,0 +1,82 @@
+import {
+  truncateToWidth,
+  type Component,
+  type Focusable,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
+} from '@earendil-works/pi-tui';
+
+import type { AppState, StatusTone } from '../state.ts';
+import { error, meta, success, type Paint } from '../theme.ts';
+import { CommitBox, type CommitBoxOptions } from './commit.ts';
+
+export const FOOTER_HEIGHT = 4;
+
+const LIST_HINTS = 'enter diff · space stage · a stage all · r refresh · q quit';
+const DIFF_HINTS = 'esc back · j/k scroll · pgup/pgdn page · q quit';
+const COMMIT_HINTS = 'enter commit · esc cancel';
+const LOG_HINTS = 'esc dismiss · j/k scroll · q quit';
+
+const TONES: Record<StatusTone, Paint> = {
+  neutral: meta,
+  success,
+  error,
+};
+
+export class Footer implements Component, Focusable {
+  readonly height = FOOTER_HEIGHT;
+  focused = false;
+
+  private readonly state: AppState;
+  private readonly message: CommitBox;
+
+  constructor(state: AppState, options: CommitBoxOptions) {
+    this.state = state;
+    this.message = new CommitBox(options);
+  }
+
+  clearMessage(): void {
+    this.message.clear();
+  }
+
+  invalidate(): void {
+    this.message.invalidate();
+  }
+
+  handleInput(data: string): void {
+    this.message.handleInput(data);
+  }
+
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.button !== 'left') return undefined;
+    if (event.type !== 'press' && event.type !== 'click') return undefined;
+
+    if (event.y === 0) {
+      this.message.handleMouse({ ...event, x: Math.max(0, event.x - 1), y: 0 });
+    }
+
+    return { handled: true, focus: true };
+  }
+
+  render(width: number): readonly string[] {
+    this.message.focused = this.focused;
+
+    const input = this.message.render(Math.max(1, width - 1))[0] ?? '';
+    const status = this.state.statusLine === '' ? '' : ` ${TONES[this.state.statusTone](this.state.statusLine)}`;
+
+    return [
+      truncateToWidth(` ${input}`, width, ''),
+      truncateToWidth(status, width, '…'),
+      '',
+      truncateToWidth(` ${meta(this.hints())}`, width, '…'),
+    ];
+  }
+
+  private hints(): string {
+    if (this.focused) return COMMIT_HINTS;
+    if (this.state.view === 'diff') return DIFF_HINTS;
+    if (this.state.view === 'log') return LOG_HINTS;
+
+    return LIST_HINTS;
+  }
+}
