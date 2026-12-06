@@ -15,6 +15,8 @@ const BELOW_MESSAGE_ROWS = 2;
 const LIST_HINTS = 'space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit';
 const DIFF_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit';
 const COMMIT_HINTS = 'enter commit · shift+enter newline · esc cancel';
+const SUGGEST_HINT = 'ctrl+g suggest';
+const SUGGEST_HINTS = 'esc cancel · suggesting commit message…';
 const LOG_HINTS = 'esc/q back · j/k scroll · pageup/pagedown page';
 const TREE_HINTS = 'enter open · ←/→ fold · tab git · r refresh · q quit';
 const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab git · q quit';
@@ -29,10 +31,12 @@ export class Footer implements Component, Focusable {
   focused = false;
 
   private readonly state: AppState;
+  private readonly options: CommitBoxOptions;
   private readonly message: CommitBox;
 
   constructor(state: AppState, options: CommitBoxOptions) {
     this.state = state;
+    this.options = options;
     this.message = new CommitBox(options);
   }
 
@@ -45,6 +49,10 @@ export class Footer implements Component, Focusable {
 
   clearMessage(): void {
     this.message.clear();
+  }
+
+  setMessage(text: string): void {
+    this.message.setMessage(text);
   }
 
   invalidate(): void {
@@ -86,7 +94,8 @@ export class Footer implements Component, Focusable {
 
     if (this.state.view === 'diff') return DIFF_HINTS;
     if (this.state.view === 'log') return LOG_HINTS;
-    if (this.focused) return COMMIT_HINTS;
+    if (this.state.suggesting) return SUGGEST_HINTS;
+    if (this.focused) return this.options.suggestEnabled() ? `${COMMIT_HINTS} · ${SUGGEST_HINT}` : COMMIT_HINTS;
 
     return LIST_HINTS;
   }

@@ -67,6 +67,10 @@ function footerFor(state: AppState): Footer {
     onCancel: () => {},
     stagedCount: () => state.staged.size,
     onBlocked: () => {},
+    suggest: () => {},
+    suggestEnabled: () => true,
+    suggesting: () => state.suggesting,
+    onCancelSuggest: () => {},
   });
 }
 

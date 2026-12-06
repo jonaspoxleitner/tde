@@ -23,6 +23,7 @@ export type AppState = {
   treeSelected: string | null;
   treeView: TreeView;
   filePath: string | null;
+  suggesting: boolean;
   statusLine: string;
   statusTone: StatusTone;
 };
@@ -43,6 +44,7 @@ export function createState(): AppState {
     treeSelected: null,
     treeView: 'tree',
     filePath: null,
+    suggesting: false,
     statusLine: '',
     statusTone: 'neutral',
   };

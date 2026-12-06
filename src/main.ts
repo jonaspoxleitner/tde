@@ -10,14 +10,17 @@ import {
   pull,
   push,
   readDiff,
+  recentCommits,
   stage,
   stageAll,
+  stagedDiff,
   unstage,
   type CommitResult,
   type GitResult,
   type Status,
   type SyncResult,
 } from './git.ts';
+import { aiConfig, buildPrompt, CANCELLED_MESSAGE, suggestMessage } from './ai.ts';
 import { readDirectory, readFileText, type TreeEntry } from './files.ts';
 import {
   clearStatus,
@@ -32,6 +35,7 @@ import {
   type AppState,
 } from './state.ts';
 import { setAppearance } from './theme.ts';
+import { NOTHING_STAGED_HINT } from './ui/commit.ts';
 import { DiffPane } from './ui/diff.ts';
 import { FilePane } from './ui/file-pane.ts';
 import { Footer } from './ui/footer.ts';
@@ -49,6 +53,9 @@ const WATCH_STOPPED = 'filesystem watching stopped — press r to refresh';
 const COMMIT_SHA = /^\[[^\]]+?\b([0-9a-f]{7,40})\]/m;
 const BINARY_FILE_TEXT = 'binary file (skipped)';
 const FILE_TRUNCATED_NOTE = '… file truncated';
+const SUGGESTING_STATUS = 'suggesting commit message…';
+const SUGGESTED_STATUS = 'suggested — enter commits, ctrl+- restores your draft';
+const SUGGEST_FAILED = 'could not suggest a commit message';
 
 type DirectoryLoad = { entries: TreeEntry[]; truncated: boolean };
 
@@ -181,6 +188,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   });
   const headerHeight = header.height;
 
+  const ai = aiConfig();
   const footer = new Footer(state, {
     tui,
     onSubmit: (message) => void runCommit(message),
@@ -190,6 +198,10 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       setStatus(state, 'neutral', reason);
       tui.requestRender();
     },
+    suggest: () => void generateCommitMessage(),
+    suggestEnabled: () => ai !== null,
+    suggesting: () => state.suggesting,
+    onCancelSuggest: () => suggestAbort?.abort(),
   });
   const footerHeight = (): number => footer.height;
   const spacerRows = (): number => (terminal.rows >= SPACER_MIN_ROWS ? 1 : 0);
@@ -231,6 +243,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   let pending = false;
   let mutedUntil = 0;
   let watcher: WatchHandle | undefined;
+  let suggestAbort: AbortController | undefined;
 
   const paneOf = (component: Component | null): Component | null => {
     if (component === filePane.view) return filePane;
@@ -488,6 +501,56 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     });
   };
 
+  const showSuggestionError = (error: unknown, signal: AbortSignal): void => {
+    if (signal.aborted) {
+      setStatus(state, 'neutral', CANCELLED_MESSAGE);
+      return;
+    }
+
+    const output = errorMessage(error);
+    const lines = outputLines(output);
+    setStatus(state, 'error', lines[0] ?? SUGGEST_FAILED);
+
+    if (lines.length > 1) {
+      state.view = 'log';
+      log.open(output);
+      tui.setFocus(log);
+    }
+  };
+
+  const generateCommitMessage = async (): Promise<void> => {
+    if (ai === null) return;
+    if (state.suggesting) return;
+
+    if (state.staged.size === 0) {
+      setStatus(state, 'neutral', NOTHING_STAGED_HINT);
+      tui.requestRender();
+      return;
+    }
+
+    const controller = new AbortController();
+    suggestAbort = controller;
+    state.suggesting = true;
+    setStatus(state, 'neutral', SUGGESTING_STATUS);
+    tui.requestRender();
+
+    try {
+      const [diff, subjects] = await Promise.all([stagedDiff(cwd), recentCommits(cwd)]);
+      const prompt = buildPrompt({ diff, subjects, branch: state.branch });
+      const message = await suggestMessage(ai, prompt, { signal: controller.signal });
+
+      footer.setMessage(message);
+      tui.setFocus(footer);
+      setStatus(state, 'success', SUGGESTED_STATUS);
+    } catch (error) {
+      showSuggestionError(error, controller.signal);
+    } finally {
+      suggestAbort = undefined;
+      state.suggesting = false;
+      tui.requestRender();
+    }
+  };
+
   let syncing = false;
 
   const runSync = async (kind: 'pull' | 'push'): Promise<void> => {
@@ -592,6 +655,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   await new Promise<void>((resolve) => {
     const quit = (): void => {
       stopWatching();
+      suggestAbort?.abort();
       tui.stop({ preserveScreen: true });
       resolve();
     };
@@ -675,6 +739,12 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       if (matchesKey(data, 'c')) {
         showList();
         showCommitBox();
+        return { consume: true };
+      }
+
+      if (state.view === 'list' && matchesKey(data, 'g') && ai !== null) {
+        showCommitBox();
+        void generateCommitMessage();
         return { consume: true };
       }
 

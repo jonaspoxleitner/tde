@@ -22,7 +22,8 @@ import { stubTui } from './helpers/tui.ts';
 
 const LIST_HINTS = 'space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit';
 const DIFF_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit';
-const COMMIT_HINTS = 'enter commit · shift+enter newline · esc cancel';
+const COMMIT_HINTS = 'enter commit · shift+enter newline · esc cancel · ctrl+g suggest';
+const SUGGEST_HINTS = 'esc cancel · suggesting commit message…';
 const LOG_HINTS = 'esc/q back · j/k scroll · pageup/pagedown page';
 const TREE_HINTS = 'enter open · ←/→ fold · tab git · r refresh · q quit';
 const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab git · q quit';
@@ -60,6 +61,10 @@ function footerFor(state: AppState): Footer {
     onCancel: () => {},
     stagedCount: () => state.staged.size,
     onBlocked: () => {},
+    suggest: () => {},
+    suggestEnabled: () => true,
+    suggesting: () => state.suggesting,
+    onCancelSuggest: () => {},
   });
 }
 

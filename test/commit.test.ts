@@ -28,6 +28,10 @@ function makeBox(stagedCount: number, columns = 80): { box: CommitBox; calls: Ca
     },
     stagedCount: () => stagedCount,
     onBlocked: (reason) => calls.blocked.push(reason),
+    suggest: () => {},
+    suggestEnabled: () => true,
+    suggesting: () => false,
+    onCancelSuggest: () => {},
   });
   return { box, calls };
 }

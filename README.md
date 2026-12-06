@@ -45,9 +45,24 @@ The file list shows what `git status` reports, with untracked files grouped unde
 
 The diff view numbers the lines from the correct side of the change and marks additions and deletions by color. `j`/`k` and the page keys scroll it, `esc` or `backspace` returns to the list, and `c` returns to the list with the commit box focused, so a message can be written mid-review.
 
-The commit box is a full composer: `enter` commits, `shift+enter` or `ctrl+j` starts a new line, and `esc` cancels while keeping the draft for the next `c`. It wraps long lines and keeps an undo history. The box appears only in the file list, the one view where `enter` commits; every other view renders just the status line and the hint row, and `c` from a diff or the log brings the list back with the box focused and the draft intact. Long messages are stored as git expects them: the first line is the subject, the rest is the body, and a body always follows the subject after exactly one blank line. The box keeps one content row while it is empty and grows with the message up to `max(5, 30% of the terminal rows)`, after which it scrolls and the rules carry an `↑ 3 more` / `↓ 2 more` label. The hint row under it reads `enter commit · shift+enter newline · esc cancel`. Submitting with nothing staged or an empty message does not run git; the footer says which it is. On success the message clears, the list reloads, and the footer shows `committed <sha>`. A failing hook or git error opens a scrollable log with the combined output: `j`/`k` and the page keys scroll it, `esc` or `q` dismisses it, and `c` returns to the list with the message box focused and the draft intact so the commit can be retried.
+The commit box is a full composer: `enter` commits, `shift+enter` or `ctrl+j` starts a new line, and `esc` cancels while keeping the draft for the next `c`. It wraps long lines and keeps an undo history. The box appears only in the file list, the one view where `enter` commits; every other view renders just the status line and the hint row, and `c` from a diff or the log brings the list back with the box focused and the draft intact. Long messages are stored as git expects them: the first line is the subject, the rest is the body, and a body always follows the subject after exactly one blank line. The box keeps one content row while it is empty and grows with the message up to `max(5, 30% of the terminal rows)`, after which it scrolls and the rules carry an `↑ 3 more` / `↓ 2 more` label. The hint row under it reads `enter commit · shift+enter newline · esc cancel · ctrl+g suggest`. Submitting with nothing staged or an empty message does not run git; the footer says which it is. On success the message clears, the list reloads, and the footer shows `committed <sha>`. A failing hook or git error opens a scrollable log with the combined output: `j`/`k` and the page keys scroll it, `esc` or `q` dismisses it, and `c` returns to the list with the message box focused and the draft intact so the commit can be retried.
 
 `p` pulls and `P` pushes. Pulling is `git pull --ff-only`, so a diverged branch is reported instead of being merged: the log view shows git's hint, and the working tree is left untouched. Pushing a branch that has never been pushed sets its upstream to `origin/<branch>` automatically, and the footer reports `pushed N commits` or `already up to date`. Neither operation can prompt: `GIT_TERMINAL_PROMPT=0` and `ssh -o BatchMode=yes` make git fail fast instead of taking over the pane, so credentials have to be set up beforehand (agent, credential helper, or `git` in another pane). Failures show the first line in the footer and the full output in the log view.
+
+### Suggesting a commit message
+
+`ctrl+g` in the commit box, or `g` in the file list, asks `pi` for a message and drops it into the box as an editable draft. Only the **staged** diff is sent, never the worktree or untracked files, together with the branch name and the last 20 commit subjects, so the suggestion follows the repository's own style: this repository's log reads as capitalized imperative mood with the details after a colon, while a conventional-commits history keeps its type prefix. The suggestion is one line — a body stays typeable — and nothing is committed, staged, or focused away from the box. `enter` commits it exactly like a typed message, and `ctrl+-` restores the draft it replaced.
+
+While a suggestion runs the hint row reads `esc cancel · suggesting commit message…`; every other key is ignored, `esc` aborts the subprocess and leaves the box open with its draft, and quitting kills it too. With nothing staged the status line says `nothing staged — press a to stage all` and `pi` is not spawned. Failures stay in the footer — a missing `pi`, a nonzero exit, a 90 s timeout, or an empty reply — a multi-line error also opens the log view, and a failed or cancelled suggestion leaves the draft untouched.
+
+The staged diff goes to whatever provider `pi` is configured with, and `pi` runs with `--print --no-session --no-tools`, so it cannot read or change the repository itself. The feature is configured through the environment:
+
+| Variable            | Default | Meaning                                                                          |
+| ------------------- | ------- | -------------------------------------------------------------------------------- |
+| `TDE_AI`            | unset   | `0` removes the feature: no `ctrl+g` in the hint row, and the key does nothing   |
+| `TDE_AI_CMD`        | `pi`    | The command to run for a suggestion                                              |
+| `TDE_AI_ARGS`       | empty   | Extra arguments, whitespace-split, appended to `--print --no-session --no-tools` |
+| `TDE_AI_TIMEOUT_MS` | `90000` | How long a suggestion may take before it is abandoned                            |
 
 ## Debug mode
 
@@ -65,7 +80,7 @@ It exits 0 after printing. Outside a repository it writes one error line to stde
 
 The pane opens on the `Files` tab. `tab` and `shift+tab` switch between `Files` and `Git` from either tab's panes, and switching back restores the view that tab was left in. The `Git` tab keeps its file list, diff, and log; clicking a tab label works too. `ctrl+shift+f` searches what the pane is showing (`enter` next match, `esc` closes), and `q` or `ctrl+c` quits from any tab.
 
-The last row of the pane is a hint row, and each view names its own keys there: `space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit` in the list, `esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit` in a diff, `esc/q back · j/k scroll · pageup/pagedown page` in the log, `enter open · ←/→ fold · tab git · r refresh · q quit` in the tree, and `esc back · j/k scroll · pageup/pagedown page · tab git · q quit` in a preview. The hint row follows the view rather than the focus, so `enter commit · shift+enter newline · esc cancel` appears only while the commit box is focused in the list, and a printable key in a diff, the log, or the `Files` tab never opens the box.
+The last row of the pane is a hint row, and each view names its own keys there: `space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit` in the list, `esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit` in a diff, `esc/q back · j/k scroll · pageup/pagedown page` in the log, `enter open · ←/→ fold · tab git · r refresh · q quit` in the tree, and `esc back · j/k scroll · pageup/pagedown page · tab git · q quit` in a preview. The hint row follows the view rather than the focus, so `enter commit · shift+enter newline · esc cancel · ctrl+g suggest` appears only while the commit box is focused in the list, `esc cancel · suggesting commit message…` while a suggestion runs, and a printable key in a diff, the log, or the `Files` tab never opens the box.
 
 The status line sits directly above the hint row with no blank row between them, and in the list the commit box sits directly above the status line. A document longer than the pane scrolls inside it: the tab bar, the header, the status line and the hint row keep their rows, so a 300-line preview or diff never clips the hint row or the pane's own last row.
 
@@ -100,22 +115,23 @@ The Files preview:
 
 The Git tab — file list:
 
-| Key                      | Action                             |
-| ------------------------ | ---------------------------------- |
-| `j` / `k`, `↓` / `↑`     | Move the cursor                    |
-| `home` / `end`           | Jump to the first or last file     |
-| `pageup` / `pagedown`    | Move one window                    |
-| `ctrl+home` / `ctrl+end` | Jump to the first or last file     |
-| `enter`                  | Open the selected file's diff      |
-| `space`                  | Stage or unstage the selected file |
-| `a`                      | Stage every change                 |
-| `c`                      | Focus the commit message box       |
-| `p`                      | Pull (fast-forward only)           |
-| `P`                      | Push                               |
-| `r`                      | Refresh from `git status`          |
-| `tab`, `shift+tab`       | Switch to the `Files` tab          |
-| `esc`                    | Clear the status line              |
-| `q`, `ctrl+c`            | Quit                               |
+| Key                      | Action                               |
+| ------------------------ | ------------------------------------ |
+| `j` / `k`, `↓` / `↑`     | Move the cursor                      |
+| `home` / `end`           | Jump to the first or last file       |
+| `pageup` / `pagedown`    | Move one window                      |
+| `ctrl+home` / `ctrl+end` | Jump to the first or last file       |
+| `enter`                  | Open the selected file's diff        |
+| `space`                  | Stage or unstage the selected file   |
+| `a`                      | Stage every change                   |
+| `c`                      | Focus the commit message box         |
+| `g`                      | Suggest a message for what is staged |
+| `p`                      | Pull (fast-forward only)             |
+| `P`                      | Push                                 |
+| `r`                      | Refresh from `git status`            |
+| `tab`, `shift+tab`       | Switch to the `Files` tab            |
+| `esc`                    | Clear the status line                |
+| `q`, `ctrl+c`            | Quit                                 |
 
 The diff view:
 
@@ -137,6 +153,7 @@ The commit message box (file list only):
 | `enter`                 | Commit what is staged                                               |
 | `shift+enter`, `ctrl+j` | Start a new line                                                    |
 | `alt+enter`             | Start a new line, unless the terminal sends `esc` and `enter` apart |
+| `ctrl+g`                | Suggest a message for what is staged, replacing the draft           |
 | `esc`                   | Cancel, keeping the draft for the next `c`                          |
 
 ## Live updates

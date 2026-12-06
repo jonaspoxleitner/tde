@@ -20,6 +20,10 @@ export type CommitBoxOptions = {
   onCancel: () => void;
   stagedCount: () => number;
   onBlocked: (reason: string) => void;
+  suggest: () => void;
+  suggestEnabled: () => boolean;
+  suggesting: () => boolean;
+  onCancelSuggest: () => void;
 };
 
 function splitLines(value: string): string[] {
@@ -83,13 +87,30 @@ export class CommitBox implements Component, Focusable {
     this.editor.setText('');
   }
 
+  setMessage(text: string): void {
+    this.editor.setText(text);
+  }
+
   invalidate(): void {
     this.editor.invalidate();
   }
 
-  // The order matters: escape cancels before the editor swallows it, and ctrl+j (a line feed) also matches submit.
+  // The order matters: a running suggestion swallows every key but escape, escape cancels before the editor swallows
+  // it, and ctrl+j (a line feed) also matches submit.
   handleInput(data: string): void {
     const keybindings = getKeybindings();
+
+    if (this.options.suggesting()) {
+      if (!matchesKey(data, 'escape')) return;
+
+      this.options.onCancelSuggest();
+      return;
+    }
+
+    if (matchesKey(data, 'ctrl+g')) {
+      if (this.options.suggestEnabled()) this.options.suggest();
+      return;
+    }
 
     if (matchesKey(data, 'escape') || keybindings.matches(data, 'tui.select.cancel')) {
       this.options.onCancel();

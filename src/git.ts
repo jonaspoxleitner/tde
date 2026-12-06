@@ -278,6 +278,24 @@ export async function readDiff(cwd: string, entry: StatusEntry): Promise<string>
   return result.stdout;
 }
 
+export async function stagedDiff(cwd: string): Promise<string> {
+  const root = await repoRoot(cwd);
+  const result = await runGit(root, ['diff', '--cached', '--no-color', '--no-ext-diff']);
+  if (result.code !== 0) {
+    throw new GitError(failureMessage('git diff --cached failed', result), result.code);
+  }
+
+  return result.stdout;
+}
+
+export async function recentCommits(cwd: string, count = 20): Promise<string[]> {
+  const root = await repoRoot(cwd);
+  const result = await runGit(root, ['log', '-n', String(count), '--format=%s']);
+  if (result.code !== 0) return [];
+
+  return result.stdout.split('\n').filter((line) => line !== '');
+}
+
 async function pathOperation(cwd: string, command: string[], paths: string[]): Promise<GitResult> {
   if (paths.length === 0) return { code: 0, stdout: '', stderr: '' };
 
