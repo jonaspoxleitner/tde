@@ -12,8 +12,8 @@ import { CommitBox, type CommitBoxOptions } from './commit.ts';
 
 export const FOOTER_HEIGHT = 4;
 
-const LIST_HINTS = 'enter diff · space stage · a stage all · r refresh · q quit';
-const DIFF_HINTS = 'esc back · j/k scroll · pgup/pgdn page · q quit';
+const LIST_HINTS = 'space stage · a all · c commit · enter diff · p pull · P push · q quit';
+const DIFF_HINTS = 'esc back · j/k scroll · p pull · P push · q quit';
 const COMMIT_HINTS = 'enter commit · esc cancel';
 const LOG_HINTS = 'esc dismiss · j/k scroll · q quit';
 

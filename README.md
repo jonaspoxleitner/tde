@@ -53,6 +53,8 @@ The file list:
 | `space`                  | Stage or unstage the selected file |
 | `a`                      | Stage every change                 |
 | `c`                      | Focus the commit message box       |
+| `p`                      | Pull (fast-forward only)           |
+| `P`                      | Push                               |
 | `r`                      | Refresh from `git status`          |
 | `esc`                    | Clear the status line              |
 | `q`, `ctrl+c`            | Quit                               |
@@ -69,6 +71,7 @@ The diff view:
 | `ctrl+shift+f`           | Search the diff (`enter` next match, `esc` close) |
 | `esc`, `backspace`       | Back to the list                                  |
 | `c`                      | Focus the commit message box                      |
+| `p` / `P`                | Pull / push                                       |
 | `q`, `ctrl+c`            | Quit                                              |
 
 The commit message box:
@@ -82,6 +85,8 @@ The message is trimmed to a single line. Submitting with nothing staged or an em
 
 Staged state always comes from `git status`, so a `git add` in another pane shows up on `r`. A clean working tree renders `✓ nothing to commit`.
 
+`p` pulls and `P` pushes. Pulling is `git pull --ff-only`, so a diverged branch is reported instead of being merged: the log view shows git's hint, and the working tree is left untouched. Pushing a branch that has never been pushed sets its upstream to `origin/<branch>` automatically, and the footer reports `pushed N commits` or `already up to date`. Neither operation can prompt: `GIT_TERMINAL_PROMPT=0` and `ssh -o BatchMode=yes` make git fail fast instead of taking over the pane, so credentials have to be set up beforehand (agent, credential helper, or `git` in another pane). Failures show the first line in the footer and the full output in the log view.
+
 ## Colors
 
 The palette is pi's own (`okhsl` values from the dark and light themes in
@@ -92,7 +97,7 @@ nothing to configure.
 
 ## Out of scope for v1
 
-Hunk and line staging, branch switching, log and graph views, stash, push and pull, amend, multi-line commit messages, browsing unchanged files, filesystem watching, agent integration, a config file, themes, remote or server mode, and Windows.
+Hunk and line staging, branch switching, log and graph views, stash, merge and rebase strategies, force push, amend, multi-line commit messages, browsing unchanged files, filesystem watching, agent integration, a config file, themes, remote or server mode, and Windows.
 
 ## Development
 

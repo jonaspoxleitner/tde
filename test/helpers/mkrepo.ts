@@ -52,3 +52,41 @@ export async function makeRepo(): Promise<Fixture> {
 
   return fixture;
 }
+
+export type RemoteFixture = Fixture & {
+  base: string;
+  remote: string;
+};
+
+export async function makeRemoteRepo(options: { push?: boolean } = {}): Promise<RemoteFixture> {
+  const base = await mkdtemp(join(tmpdir(), 'tde-remote-'));
+  const remote = join(base, 'remote.git');
+  const dir = join(base, 'work');
+
+  await git(base, ['init', '-q', '--bare', remote]);
+  await git(base, ['init', '-q', '-b', 'main', dir]);
+  await git(dir, ['config', 'user.email', 'tde@example.com']);
+  await git(dir, ['config', 'user.name', 'tde']);
+  await git(dir, ['config', 'commit.gpgsign', 'false']);
+  await git(dir, ['remote', 'add', 'origin', remote]);
+  await writeFile(join(dir, 'file.txt'), 'one\n');
+  await git(dir, ['add', '-A']);
+  await git(dir, ['commit', '-q', '-m', 'base']);
+
+  if (options.push !== false) {
+    await git(dir, ['push', '-q', '-u', 'origin', 'main']);
+  }
+
+  return { base, dir, remote, cleanup: () => rm(base, { recursive: true, force: true }) };
+}
+
+export async function cloneRemote(remote: string, base: string, name: string): Promise<string> {
+  const dir = join(base, name);
+
+  await git(base, ['clone', '-q', remote, dir]);
+  await git(dir, ['config', 'user.email', 'tde@example.com']);
+  await git(dir, ['config', 'user.name', 'tde']);
+  await git(dir, ['config', 'commit.gpgsign', 'false']);
+
+  return dir;
+}

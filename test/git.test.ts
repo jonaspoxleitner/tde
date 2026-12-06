@@ -1,22 +1,26 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import {
   commit,
+  currentBranch,
   GitError,
   parseStatus,
+  pull,
+  push,
   readDiff,
   readStatus,
   stage,
   stageAll,
   unstage,
+  upstream,
   type Status,
   type StatusEntry,
 } from '../src/git.ts';
-import { git, makeRepo, makeUnbornRepo } from './helpers/mkrepo.ts';
+import { cloneRemote, git, makeRemoteRepo, makeRepo, makeUnbornRepo } from './helpers/mkrepo.ts';
 
 const HEADER = [
   '# branch.oid 1111111111111111111111111111111111111111',
@@ -313,4 +317,120 @@ test('commit surfaces hook failures verbatim and leaves the index alone', async 
   assert.equal(result.code, 1);
   assert.match(result.output, /hook rejects this commit/);
   assert.equal(entryFor(await readStatus(repo.dir), 'staged.txt').index, 'M');
+});
+
+test('push sets the upstream on a branch that was never pushed', async () => {
+  const fixture = await makeRemoteRepo({ push: false });
+
+  try {
+    assert.equal(await upstream(fixture.dir), null);
+    assert.equal(await currentBranch(fixture.dir), 'main');
+
+    const result = await push(fixture.dir);
+
+    assert.equal(result.code, 0, result.output);
+    assert.equal(await upstream(fixture.dir), 'origin/main');
+    assert.equal(await git(fixture.remote, ['rev-parse', 'main']), await git(fixture.dir, ['rev-parse', 'HEAD']));
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test('push moves a new commit to the remote and clears ahead', async () => {
+  const fixture = await makeRemoteRepo();
+
+  try {
+    await writeFile(join(fixture.dir, 'file.txt'), 'one\ntwo\n');
+    await git(fixture.dir, ['add', '-A']);
+    await git(fixture.dir, ['commit', '-q', '-m', 'second']);
+
+    const before = await readStatus(fixture.dir);
+    assert.equal(before.ahead, 1);
+
+    const result = await push(fixture.dir);
+    assert.equal(result.code, 0, result.output);
+
+    const after = await readStatus(fixture.dir);
+    assert.equal(after.ahead, 0);
+    assert.equal(await git(fixture.remote, ['rev-parse', 'main']), await git(fixture.dir, ['rev-parse', 'HEAD']));
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test('pull fast-forwards from the remote', async () => {
+  const fixture = await makeRemoteRepo();
+
+  try {
+    const other = await cloneRemote(fixture.remote, fixture.base, 'other');
+    await writeFile(join(other, 'file.txt'), 'one\nremote\n');
+    await git(other, ['commit', '-q', '-am', 'remote change']);
+    await git(other, ['push', '-q', 'origin', 'main']);
+
+    const result = await pull(fixture.dir);
+    assert.equal(result.code, 0, result.output);
+    assert.equal(await readFile(join(fixture.dir, 'file.txt'), 'utf8'), 'one\nremote\n');
+
+    const status = await readStatus(fixture.dir);
+    assert.equal(status.behind, 0);
+    assert.equal(status.entries.length, 0);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test('pull refuses to merge divergent branches and leaves the tree clean', async () => {
+  const fixture = await makeRemoteRepo();
+
+  try {
+    const other = await cloneRemote(fixture.remote, fixture.base, 'other');
+    await writeFile(join(other, 'remote.txt'), 'remote\n');
+    await git(other, ['add', '-A']);
+    await git(other, ['commit', '-q', '-m', 'remote side']);
+    await git(other, ['push', '-q', 'origin', 'main']);
+
+    await writeFile(join(fixture.dir, 'local.txt'), 'local\n');
+    await git(fixture.dir, ['add', '-A']);
+    await git(fixture.dir, ['commit', '-q', '-m', 'local side']);
+    const headBefore = await git(fixture.dir, ['rev-parse', 'HEAD']);
+
+    const result = await pull(fixture.dir);
+
+    assert.notEqual(result.code, 0);
+    assert.match(result.output, /diverg|fast-forward/i);
+    assert.equal(await git(fixture.dir, ['rev-parse', 'HEAD']), headBefore);
+
+    const status = await readStatus(fixture.dir);
+    assert.equal(status.entries.length, 0, 'no merge state or dirty files');
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test('pull fails with a hint when the branch has no upstream', async () => {
+  const fixture = await makeRemoteRepo({ push: false });
+
+  try {
+    const result = await pull(fixture.dir);
+    assert.notEqual(result.code, 0);
+    assert.match(result.output, /tracking|upstream|no such remote/i);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test('push refuses on a detached HEAD', async () => {
+  const fixture = await makeRemoteRepo();
+
+  try {
+    await git(fixture.dir, ['checkout', '-q', '--detach']);
+    await assert.rejects(
+      () => push(fixture.dir),
+      (error: unknown) => {
+        return error instanceof GitError && /detached HEAD/.test(error.message);
+      },
+    );
+  } finally {
+    await fixture.cleanup();
+  }
 });

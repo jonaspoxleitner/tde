@@ -13,13 +13,17 @@ import {
 
 import {
   commit,
+  fetchRemote,
   indexHasChanges,
+  pull,
+  push,
   readDiff,
   stage,
   stageAll,
   unstage,
   type CommitResult,
   type GitResult,
+  type SyncResult,
 } from './git.ts';
 import { clearStatus, createState, refresh, setStatus, type AppState } from './state.ts';
 import { setAppearance } from './theme.ts';
@@ -53,6 +57,17 @@ function errorMessage(error: unknown): string {
 function firstOutputLine(output: string): string {
   const line = output.split('\n').find((candidate) => candidate.trim() !== '');
   return line === undefined ? 'commit failed' : line.trim();
+}
+
+function outputLines(output: string): string[] {
+  return output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+}
+
+function plural(count: number): string {
+  return count === 1 ? 'commit' : 'commits';
 }
 
 function parseArgs(argv: readonly string[]): Options {
@@ -101,7 +116,7 @@ function formatStatus(state: AppState): string {
   return `${lines.join('\n')}\n`;
 }
 
-const VIEW_BOUND_KEYS = new Set(['j', 'k', 'a', 'c', 'q', 'r', ' ']);
+const VIEW_BOUND_KEYS = new Set(['j', 'k', 'a', 'c', 'q', 'r', 'p', 'P', ' ']);
 
 function printableChar(data: string): string | undefined {
   const decoded = decodePrintableKey(data);
@@ -274,6 +289,73 @@ async function runPane(cwd: string, state: AppState): Promise<void> {
     tui.requestRender();
   };
 
+  let syncing = false;
+
+  const runSync = async (kind: 'pull' | 'push'): Promise<void> => {
+    if (syncing) return;
+
+    if (state.detached) {
+      setStatus(state, 'error', 'detached HEAD — check out a branch first');
+      tui.requestRender();
+      return;
+    }
+
+    const aheadBefore = state.ahead;
+    const behindBefore = state.behind;
+    let result: SyncResult;
+
+    syncing = true;
+    setStatus(state, 'neutral', kind === 'pull' ? 'pulling…' : 'pushing…');
+    tui.requestRender();
+
+    try {
+      result = kind === 'pull' ? await pull(cwd) : await push(cwd);
+    } catch (error) {
+      setStatus(state, 'error', errorMessage(error));
+      tui.requestRender();
+      return;
+    } finally {
+      syncing = false;
+    }
+
+    if (result.code !== 0) {
+      const lines = outputLines(result.output);
+
+      if (kind === 'push') {
+        await fetchRemote(cwd).catch(() => {});
+      }
+
+      await reload();
+
+      const hint =
+        state.behind > 0
+          ? 'remote is ahead — pull or merge outside tde'
+          : kind === 'push'
+            ? 'push rejected — retry'
+            : (lines[0] ?? 'pull failed');
+      setStatus(state, 'error', hint);
+
+      if (lines.length > 1) {
+        state.view = 'log';
+        log.open(result.output);
+        tui.setFocus(log);
+      }
+
+      tui.requestRender();
+      return;
+    }
+
+    await reload();
+
+    const moved = kind === 'pull' ? behindBefore : aheadBefore;
+    setStatus(
+      state,
+      'success',
+      moved === 0 ? 'already up to date' : `${kind === 'pull' ? 'pulled' : 'pushed'} ${moved} ${plural(moved)}`,
+    );
+    tui.requestRender();
+  };
+
   list.setFiles(state.files, state.staged, state.selected);
 
   tui.setLayoutRoot(
@@ -342,6 +424,16 @@ async function runPane(cwd: string, state: AppState): Promise<void> {
 
       if (matchesKey(data, 'r')) {
         void reload();
+        return { consume: true };
+      }
+
+      if (matchesKey(data, 'p')) {
+        void runSync('pull');
+        return { consume: true };
+      }
+
+      if (matchesKey(data, 'shift+p')) {
+        void runSync('push');
         return { consume: true };
       }
 

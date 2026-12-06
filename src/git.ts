@@ -14,6 +14,11 @@ export type CommitResult = {
   output: string;
 };
 
+export type SyncResult = {
+  code: number;
+  output: string;
+};
+
 export type StatusEntry = {
   path: string;
   orig?: string;
@@ -55,10 +60,14 @@ type RawResult = {
 type RunOptions = {
   stdin?: string;
   mergeOutput?: boolean;
+  env?: NodeJS.ProcessEnv;
 };
 
 async function runGit(root: string, args: string[], options: RunOptions = {}): Promise<RawResult> {
-  const child = spawn('git', ['-C', root, ...args], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn('git', ['-C', root, ...args], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: options.env === undefined ? process.env : { ...process.env, ...options.env },
+  });
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];
   const merged: Buffer[] = [];
@@ -281,4 +290,50 @@ export async function commit(cwd: string, message: string): Promise<CommitResult
   const root = await repoRoot(cwd);
   const result = await runGit(root, ['commit', '-F', '-'], { stdin: message, mergeOutput: true });
   return { code: result.code, output: result.combined ?? '' };
+}
+
+const NO_PROMPTS = { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' };
+
+export async function upstream(cwd: string): Promise<string | null> {
+  const root = await repoRoot(cwd);
+  const result = await runGit(root, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
+  if (result.code !== 0) return null;
+
+  const name = result.stdout.trim();
+  return name === '' ? null : name;
+}
+
+export async function currentBranch(cwd: string): Promise<string | null> {
+  const root = await repoRoot(cwd);
+  const result = await runGit(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+  if (result.code !== 0) return null;
+
+  const name = result.stdout.trim();
+  return name === '' ? null : name;
+}
+
+export async function push(cwd: string): Promise<SyncResult> {
+  const root = await repoRoot(cwd);
+  const tracking = await upstream(root);
+  const args = tracking === null ? ['push', '--set-upstream', 'origin', await trackedBranch(root)] : ['push'];
+  const result = await runGit(root, args, { mergeOutput: true, env: NO_PROMPTS });
+  return { code: result.code, output: result.combined ?? '' };
+}
+
+export async function fetchRemote(cwd: string): Promise<void> {
+  const root = await repoRoot(cwd);
+  await runGit(root, ['fetch', '--quiet'], { env: NO_PROMPTS });
+}
+
+export async function pull(cwd: string): Promise<SyncResult> {
+  const root = await repoRoot(cwd);
+  const result = await runGit(root, ['pull', '--ff-only'], { mergeOutput: true, env: NO_PROMPTS });
+  return { code: result.code, output: result.combined ?? '' };
+}
+
+async function trackedBranch(root: string): Promise<string> {
+  const branch = await currentBranch(root);
+  if (branch === null) throw new GitError('detached HEAD: check out a branch first', -1);
+
+  return branch;
 }
