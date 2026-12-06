@@ -1,68 +1,123 @@
 import {
-  Input,
+  Editor,
+  getKeybindings,
+  matchesKey,
   type Component,
   type Focusable,
+  type TUI,
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@earendil-works/pi-tui';
 
-import { meta } from '../theme.ts';
+import { editorTheme } from '../theme.ts';
 
 export const EMPTY_MESSAGE_HINT = 'type a commit message';
 export const NOTHING_STAGED_HINT = 'nothing staged — press a to stage all';
 
 export type CommitBoxOptions = {
+  tui: TUI;
   onSubmit: (message: string) => void;
   onCancel: () => void;
   stagedCount: () => number;
   onBlocked: (reason: string) => void;
 };
 
-export function normalizeMessage(value: string): string {
-  const [firstLine = ''] = value.split(/\r?\n/);
-  return firstLine.trim();
+function splitLines(value: string): string[] {
+  return value
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.trimEnd());
 }
+
+function collapseBlankLines(lines: readonly string[]): string[] {
+  const collapsed: string[] = [];
+
+  for (const line of lines) {
+    if (line === '' && (collapsed.length === 0 || collapsed.at(-1) === '')) continue;
+    collapsed.push(line);
+  }
+
+  while (collapsed.at(-1) === '') collapsed.pop();
+
+  return collapsed;
+}
+
+export function hasSubject(value: string): boolean {
+  const [firstLine = ''] = splitLines(value);
+  return firstLine.trim() !== '';
+}
+
+export function normalizeMessage(value: string): string {
+  const [subjectLine = '', ...bodyLines] = splitLines(value);
+  const subject = subjectLine.trim();
+  const body = collapseBlankLines(bodyLines);
+
+  if (subject === '') return body.join('\n');
+  if (body.length === 0) return subject;
+
+  return [subject, '', ...body].join('\n');
+}
+
+const EMPTY_BOX_ROWS = 3;
 
 export class CommitBox implements Component, Focusable {
   focused = false;
 
-  private readonly input: Input;
+  private readonly editor: Editor;
   private readonly options: CommitBoxOptions;
 
   constructor(options: CommitBoxOptions) {
     this.options = options;
-    this.input = new Input({
-      prompt: '> ',
-      placeholder: 'commit message',
-      placeholderStyle: meta,
-    });
-    this.input.onSubmit = () => {
-      this.submit();
-    };
-    this.input.onEscape = () => {
-      this.options.onCancel();
-    };
+    this.editor = new Editor(options.tui, editorTheme, { paddingX: 1 });
+    this.editor.disableSubmit = true;
+  }
+
+  get height(): number {
+    const width = Math.floor(this.options.tui.terminal.columns);
+    if (width < 1) return EMPTY_BOX_ROWS;
+
+    return this.editor.render(width).length;
   }
 
   clear(): void {
-    this.input.setValue('');
+    this.editor.setText('');
   }
 
   invalidate(): void {
-    this.input.invalidate();
+    this.editor.invalidate();
   }
 
+  // The order matters: escape cancels before the editor swallows it, and ctrl+j (a line feed) also matches submit.
   handleInput(data: string): void {
-    this.input.handleInput(data);
+    const keybindings = getKeybindings();
+
+    if (matchesKey(data, 'escape') || keybindings.matches(data, 'tui.select.cancel')) {
+      this.options.onCancel();
+      this.editor.handleInput(data);
+      return;
+    }
+
+    if (keybindings.matches(data, 'tui.input.newLine')) {
+      this.editor.handleInput(data);
+      return;
+    }
+
+    if (keybindings.matches(data, 'tui.input.submit')) {
+      this.submit();
+      return;
+    }
+
+    this.editor.handleInput(data);
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    return this.input.handleMouse(event);
+    return this.editor.handleMouse(event);
   }
 
   render(width: number): readonly string[] {
-    this.input.focused = this.focused;
-    return this.input.render(width);
+    this.editor.focused = this.focused;
+
+    return this.editor.render(width);
   }
 
   private submit(): void {
@@ -71,12 +126,12 @@ export class CommitBox implements Component, Focusable {
       return;
     }
 
-    const message = normalizeMessage(this.input.getValue());
-    if (message === '') {
+    const value = this.editor.getExpandedText();
+    if (!hasSubject(value)) {
       this.options.onBlocked(EMPTY_MESSAGE_HINT);
       return;
     }
 
-    this.options.onSubmit(message);
+    this.options.onSubmit(normalizeMessage(value));
   }
 }

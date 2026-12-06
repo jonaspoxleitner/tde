@@ -1,9 +1,7 @@
-import type { Component } from '@earendil-works/pi-tui';
-
-const ANSI_PATTERN = /\u001b\[[0-9;]*[A-Za-z]/g;
+import { stripTerminalSequences, type Component } from '@earendil-works/pi-tui';
 
 export function stripAnsi(text: string): string {
-  return text.replace(ANSI_PATTERN, '');
+  return stripTerminalSequences(text);
 }
 
 export function renderLines(component: Component, width: number): string[] {

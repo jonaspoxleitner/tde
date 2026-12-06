@@ -1,4 +1,10 @@
-import { backgroundAnsi, foregroundAnsi, getTerminalColorMode, parseColor } from '@earendil-works/pi-tui';
+import {
+  backgroundAnsi,
+  foregroundAnsi,
+  getTerminalColorMode,
+  parseColor,
+  type EditorTheme,
+} from '@earendil-works/pi-tui';
 
 export type Paint = (text: string) => string;
 export type Appearance = 'dark' | 'light';
@@ -76,6 +82,17 @@ export const addition = success;
 export const deletion = error;
 export const hunk = info;
 export const cursor = accent;
+
+export const editorTheme: EditorTheme = {
+  borderColor: accent,
+  selectList: {
+    selectedPrefix: accent,
+    selectedText: text,
+    description: meta,
+    scrollInfo: meta,
+    noMatch: meta,
+  },
+};
 
 export function selectedRow(content: string): string {
   return `${ANSI[appearance].bg.selectedBg}${content}${BG_RESET}`;

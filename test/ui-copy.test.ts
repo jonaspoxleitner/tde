@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { visibleWidth } from '@earendil-works/pi-tui';
+import { visibleWidth, type TuiMouseEvent } from '@earendil-works/pi-tui';
 
 import type { StatusEntry } from '../src/git.ts';
 import {
@@ -18,14 +18,16 @@ import { Footer } from '../src/ui/footer.ts';
 import { Header, type TreeStats } from '../src/ui/header.ts';
 import { FileList } from '../src/ui/list.ts';
 import { renderLines, stripAnsi } from './helpers/render.ts';
+import { stubTui } from './helpers/tui.ts';
 
 const LIST_HINTS = 'space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit';
-const DIFF_HINTS = 'esc back · j/k scroll · tab files · p pull · P push · q quit';
-const COMMIT_HINTS = 'enter commit · esc cancel';
-const LOG_HINTS = 'esc dismiss · j/k scroll · q quit';
+const DIFF_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit';
+const COMMIT_HINTS = 'enter commit · shift+enter newline · esc cancel';
+const LOG_HINTS = 'esc/q back · j/k scroll · pageup/pagedown page';
 const TREE_HINTS = 'enter open · ←/→ fold · tab git · r refresh · q quit';
-const FILE_HINTS = 'esc back · j/k scroll · tab git · q quit';
+const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab git · q quit';
 const NO_TREE_STATS: TreeStats = { files: 0, truncated: false };
+const SHIFT_ENTER = '\x1b[13;2u';
 
 function modified(path: string): StatusEntry {
   return { path, index: '.', worktree: 'M', untracked: false };
@@ -53,6 +55,7 @@ function stateWith(entries: StatusEntry[]): AppState {
 
 function footerFor(state: AppState): Footer {
   return new Footer(state, {
+    tui: stubTui(),
     onSubmit: () => {},
     onCancel: () => {},
     stagedCount: () => state.staged.size,
@@ -60,13 +63,45 @@ function footerFor(state: AppState): Footer {
   });
 }
 
+function footerLines(state: AppState, width = 120): readonly string[] {
+  return footerFor(state).render(width);
+}
+
+const STATUS_ROW = 3;
+
 function headerFor(state: AppState, diffPath: string | null = null, stats: TreeStats = NO_TREE_STATS): Header {
   return new Header(state, { diffPath: () => diffPath, repoName: 'tde', treeStats: () => stats });
 }
 
 function hintLine(state: AppState): string {
-  const lines = footerFor(state).render(120);
-  return stripAnsi(lines[3] ?? '').trim();
+  return stripAnsi(footerLines(state).at(-1) ?? '').trim();
+}
+
+function focusedHintLine(state: AppState): string {
+  const footer = footerFor(state);
+  footer.focused = true;
+
+  return stripAnsi(footer.render(120).at(-1) ?? '').trim();
+}
+
+function plainFooter(state: AppState): string[] {
+  return footerLines(state).map(stripAnsi);
+}
+
+function footerClick(): TuiMouseEvent {
+  return {
+    type: 'press',
+    button: 'left',
+    x: 5,
+    y: 0,
+    screenX: 5,
+    screenY: 17,
+    width: 80,
+    height: 4,
+    shift: false,
+    alt: false,
+    ctrl: false,
+  };
 }
 
 test('the hint line follows the active view', () => {
@@ -81,9 +116,100 @@ test('the hint line follows the active view', () => {
   assert.equal(hintLine(state), LOG_HINTS);
 
   state.view = 'list';
+  assert.equal(focusedHintLine(state), COMMIT_HINTS);
+});
+
+test('a focused footer outside the list still shows the view hints', () => {
+  const state = stateWith([modified('a.txt')]);
+  state.mode = 'files';
+
+  assert.equal(focusedHintLine(state), TREE_HINTS);
+
+  openFileInTree(state, 'a.txt');
+  assert.equal(focusedHintLine(state), FILE_HINTS);
+
+  state.mode = 'git';
+  state.view = 'diff';
+  assert.equal(focusedHintLine(state), DIFF_HINTS);
+
+  state.view = 'log';
+  assert.equal(focusedHintLine(state), LOG_HINTS);
+});
+
+test('the footer renders two rows without the box outside the Git list', () => {
+  const state = stateWith([modified('a.txt')]);
+  state.mode = 'files';
+
+  assert.deepEqual(plainFooter(state), ['', ` ${TREE_HINTS}`]);
+  assert.equal(footerFor(state).height, 2);
+
+  openFileInTree(state, 'a.txt');
+  assert.deepEqual(plainFooter(state), ['', ` ${FILE_HINTS}`]);
+  assert.equal(footerFor(state).height, 2);
+
+  state.mode = 'git';
+  state.view = 'diff';
+  assert.deepEqual(plainFooter(state), ['', ` ${DIFF_HINTS}`]);
+  assert.equal(footerFor(state).height, 2);
+
+  state.view = 'log';
+  assert.deepEqual(plainFooter(state), ['', ` ${LOG_HINTS}`]);
+  assert.equal(footerFor(state).height, 2);
+
+  state.view = 'list';
+  const withBox = footerFor(state);
+  const lines = withBox.render(120).map(stripAnsi);
+
+  assert.equal(withBox.height, 5);
+  assert.equal(lines.length, 5);
+  assert.equal(lines[0], '─'.repeat(120));
+  assert.equal(lines[2], '─'.repeat(120));
+  assert.equal(lines[3], '');
+  assert.equal(withBox.render(120).at(-1)?.trim(), meta(LIST_HINTS).trim());
+});
+
+test('a draft line grows the footer and keeps the hints on the last row', () => {
+  const state = stateWith([modified('a.txt')]);
   const footer = footerFor(state);
   footer.focused = true;
-  assert.equal(stripAnsi(footer.render(120)[3] ?? '').trim(), COMMIT_HINTS);
+
+  const empty = footer.render(120);
+
+  assert.equal(empty.length, footer.height);
+  assert.equal(stripAnsi(empty.at(-1) ?? '').trim(), COMMIT_HINTS);
+
+  for (const char of 'test: spike') footer.handleInput(char);
+  footer.handleInput(SHIFT_ENTER);
+  for (const char of 'body one') footer.handleInput(char);
+
+  const draft = footer.render(120);
+
+  assert.equal(draft.length, empty.length + 1);
+  assert.equal(draft.length, footer.height);
+  assert.equal(stripAnsi(draft.at(-1) ?? '').trim(), COMMIT_HINTS);
+});
+
+test('a draft survives a detour through the diff and returns with the box focused', () => {
+  const state = stateWith([modified('a.txt')]);
+  const footer = footerFor(state);
+  footer.focused = true;
+
+  for (const char of 'test: keep the draft') footer.handleInput(char);
+
+  state.view = 'diff';
+  footer.focused = false;
+
+  assert.equal(footer.height, 2);
+  assert.deepEqual(footer.render(120).map(stripAnsi), ['', ` ${DIFF_HINTS}`]);
+
+  state.view = 'list';
+  footer.focused = true;
+
+  const rows = footer.render(120).map(stripAnsi);
+
+  assert.equal(rows.length, footer.height);
+  assert.equal(rows[1]?.trimEnd(), ' test: keep the draft');
+  assert.equal(rows.at(-1)?.trim(), COMMIT_HINTS);
 });
 
 test('the hint line follows the files tree and preview', () => {
@@ -106,7 +232,7 @@ test('hint lines truncate at narrow widths', () => {
     state.mode = mode;
 
     for (const width of [20, 30, 80, 120]) {
-      const line = footerFor(state).render(width)[3] ?? '';
+      const line = footerLines(state, width).at(-1) ?? '';
       assert.ok(visibleWidth(line) <= width, `${mode} width ${width}: "${stripAnsi(line)}"`);
     }
   }
@@ -116,18 +242,18 @@ test('status messages are painted by tone and cleared to neutral', () => {
   const state = stateWith([modified('a.txt')]);
 
   setStatus(state, 'success', 'committed abc1234');
-  assert.ok(footerFor(state).render(80)[1]?.includes(success('committed abc1234')));
+  assert.ok(footerLines(state, 80)[STATUS_ROW]?.includes(success('committed abc1234')));
 
   setStatus(state, 'error', 'fatal: something broke');
-  assert.ok(footerFor(state).render(80)[1]?.includes(error('fatal: something broke')));
+  assert.ok(footerLines(state, 80)[STATUS_ROW]?.includes(error('fatal: something broke')));
 
   setStatus(state, 'neutral', 'nothing staged — press a to stage all');
-  assert.ok(footerFor(state).render(80)[1]?.includes(meta('nothing staged — press a to stage all')));
+  assert.ok(footerLines(state, 80)[STATUS_ROW]?.includes(meta('nothing staged — press a to stage all')));
 
   clearStatus(state);
   assert.equal(state.statusLine, '');
   assert.equal(state.statusTone, 'neutral');
-  assert.equal(footerFor(state).render(80)[1], '');
+  assert.equal(footerLines(state, 80)[STATUS_ROW], '');
 });
 
 test('the list header hides level arrows and colors the counts', () => {
@@ -222,23 +348,19 @@ test('status words appear only at 50 columns or wider and rows truncate with an 
 test('clicking the footer focuses the commit box and accepts typing', () => {
   const footer = footerFor(stateWith([modified('a.txt')]));
 
-  const result = footer.handleMouse({
-    type: 'press',
-    button: 'left',
-    x: 5,
-    y: 0,
-    screenX: 5,
-    screenY: 17,
-    width: 80,
-    height: 4,
-    shift: false,
-    alt: false,
-    ctrl: false,
-  });
-
-  assert.equal(result?.focus, true);
+  assert.equal(footer.handleMouse(footerClick())?.focus, true);
 
   footer.focused = true;
   footer.handleInput('x');
-  assert.ok(stripAnsi(footer.render(80)[0] ?? '').includes('x'));
+  assert.ok(stripAnsi(footer.render(80)[1] ?? '').includes('x'));
+});
+
+test('a click on the footer outside the Git list is left to the renderer', () => {
+  const state = stateWith([modified('a.txt')]);
+  state.view = 'diff';
+
+  assert.equal(footerFor(state).handleMouse(footerClick()), undefined);
+
+  state.mode = 'files';
+  assert.equal(footerFor(state).handleMouse(footerClick()), undefined);
 });

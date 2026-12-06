@@ -10,14 +10,14 @@ import type { AppState, StatusTone } from '../state.ts';
 import { error, meta, success, type Paint } from '../theme.ts';
 import { CommitBox, type CommitBoxOptions } from './commit.ts';
 
-export const FOOTER_HEIGHT = 4;
+const BELOW_MESSAGE_ROWS = 2;
 
 const LIST_HINTS = 'space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit';
-const DIFF_HINTS = 'esc back · j/k scroll · tab files · p pull · P push · q quit';
-const COMMIT_HINTS = 'enter commit · esc cancel';
-const LOG_HINTS = 'esc dismiss · j/k scroll · q quit';
+const DIFF_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit';
+const COMMIT_HINTS = 'enter commit · shift+enter newline · esc cancel';
+const LOG_HINTS = 'esc/q back · j/k scroll · pageup/pagedown page';
 const TREE_HINTS = 'enter open · ←/→ fold · tab git · r refresh · q quit';
-const FILE_HINTS = 'esc back · j/k scroll · tab git · q quit';
+const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab git · q quit';
 
 const TONES: Record<StatusTone, Paint> = {
   neutral: meta,
@@ -26,7 +26,6 @@ const TONES: Record<StatusTone, Paint> = {
 };
 
 export class Footer implements Component, Focusable {
-  readonly height = FOOTER_HEIGHT;
   focused = false;
 
   private readonly state: AppState;
@@ -35,6 +34,13 @@ export class Footer implements Component, Focusable {
   constructor(state: AppState, options: CommitBoxOptions) {
     this.state = state;
     this.message = new CommitBox(options);
+  }
+
+  // Panes are laid out before the footer, so a stale height makes the stack one row too tall and the shrink pass
+  // takes that row from the tab bar. The box therefore measures itself at the terminal's current width, which is the
+  // footer's width because the VStack stretches every child, and a resize cannot leave a frame measured at the old one.
+  get height(): number {
+    return (this.boxVisible() ? this.message.height : 0) + BELOW_MESSAGE_ROWS;
   }
 
   clearMessage(): void {
@@ -50,12 +56,11 @@ export class Footer implements Component, Focusable {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (!this.boxVisible()) return undefined;
     if (event.button !== 'left') return undefined;
     if (event.type !== 'press' && event.type !== 'click') return undefined;
 
-    if (event.y === 0) {
-      this.message.handleMouse({ ...event, x: Math.max(0, event.x - 1), y: 0 });
-    }
+    this.message.handleMouse(event);
 
     return { handled: true, focus: true };
   }
@@ -63,24 +68,25 @@ export class Footer implements Component, Focusable {
   render(width: number): readonly string[] {
     this.message.focused = this.focused;
 
-    const input = this.message.render(Math.max(1, width - 1))[0] ?? '';
     const status = this.state.statusLine === '' ? '' : ` ${TONES[this.state.statusTone](this.state.statusLine)}`;
 
     return [
-      truncateToWidth(` ${input}`, width, ''),
+      ...(this.boxVisible() ? this.message.render(width) : []),
       truncateToWidth(status, width, '…'),
-      '',
       truncateToWidth(` ${meta(this.hints())}`, width, '…'),
     ];
   }
 
-  private hints(): string {
-    if (this.focused) return COMMIT_HINTS;
+  private boxVisible(): boolean {
+    return this.state.mode === 'git' && this.state.view === 'list';
+  }
 
+  private hints(): string {
     if (this.state.mode === 'files') return this.state.treeView === 'file' ? FILE_HINTS : TREE_HINTS;
 
     if (this.state.view === 'diff') return DIFF_HINTS;
     if (this.state.view === 'log') return LOG_HINTS;
+    if (this.focused) return COMMIT_HINTS;
 
     return LIST_HINTS;
   }

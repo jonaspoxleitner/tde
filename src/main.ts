@@ -1,16 +1,7 @@
 #!/usr/bin/env node
 import path from 'node:path';
 
-import {
-  type Component,
-  decodePrintableKey,
-  matchesKey,
-  ProcessTerminal,
-  Spacer,
-  TuiAltScreen,
-  VStack,
-  type TUI,
-} from '@earendil-works/pi-tui';
+import { type Component, matchesKey, ProcessTerminal, TuiAltScreen, type TUI } from '@earendil-works/pi-tui';
 
 import {
   commit,
@@ -45,6 +36,7 @@ import { DiffPane } from './ui/diff.ts';
 import { FilePane } from './ui/file-pane.ts';
 import { Footer } from './ui/footer.ts';
 import { Header, type TreeStats } from './ui/header.ts';
+import { createLayout, SPACER_MIN_ROWS } from './ui/layout.ts';
 import { FileList } from './ui/list.ts';
 import { LogPane } from './ui/log.ts';
 import { TAB_BAR_HEIGHT, TabBar, type Tab } from './ui/tabs.ts';
@@ -55,7 +47,6 @@ const USAGE = 'usage: tde git [--once] [--no-watch] [-C <path>]';
 const COMMITTED_PREFIX = 'committed ';
 const WATCH_STOPPED = 'filesystem watching stopped — press r to refresh';
 const COMMIT_SHA = /^\[[^\]]+?\b([0-9a-f]{7,40})\]/m;
-const SPACER_MIN_ROWS = 14;
 const BINARY_FILE_TEXT = 'binary file (skipped)';
 const FILE_TRUNCATED_NOTE = '… file truncated';
 
@@ -145,19 +136,6 @@ function formatStatus(state: AppState): string {
   return `${lines.join('\n')}\n`;
 }
 
-const VIEW_BOUND_KEYS = new Set(['j', 'k', 'a', 'c', 'q', 'r', 'p', 'P', ' ']);
-
-function printableChar(data: string): string | undefined {
-  const decoded = decodePrintableKey(data);
-  if (decoded !== undefined) return decoded;
-
-  const chars = [...data];
-  if (chars.length !== 1) return undefined;
-
-  const code = chars[0].codePointAt(0) ?? 0;
-  return code >= 32 && code !== 127 ? chars[0] : undefined;
-}
-
 async function applyTerminalAppearance(tui: TUI): Promise<void> {
   const colors = await tui.queryTerminalColors({ timeoutMs: 250 });
   const background = colors.background;
@@ -204,6 +182,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   const headerHeight = header.height;
 
   const footer = new Footer(state, {
+    tui,
     onSubmit: (message) => void runCommit(message),
     onCancel: () => showList(),
     stagedCount: () => state.staged.size,
@@ -212,9 +191,9 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       tui.requestRender();
     },
   });
-  const footerHeight = footer.height;
+  const footerHeight = (): number => footer.height;
   const spacerRows = (): number => (terminal.rows >= SPACER_MIN_ROWS ? 1 : 0);
-  const paneRows = (): number => terminal.rows - TAB_BAR_HEIGHT - headerHeight - footerHeight - spacerRows();
+  const paneRows = (): number => terminal.rows - TAB_BAR_HEIGHT - headerHeight - footerHeight() - spacerRows();
 
   const list = new FileList({
     visibleRows: paneRows,
@@ -253,7 +232,6 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   let mutedUntil = 0;
   let watcher: WatchHandle | undefined;
 
-  // A click focuses the ScrollView that wraps a pane, so map it back to the pane that owns the keys.
   const paneOf = (component: Component | null): Component | null => {
     if (component === filePane.view) return filePane;
     if (component === diff.view) return diff;
@@ -267,7 +245,6 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     watcher = undefined;
   };
 
-  // A status read can rewrite .git/index, so the watcher stays muted around each reload to avoid a duplicate refresh.
   const muteWatching = (): void => {
     mutedUntil = Date.now() + DEBOUNCE_MS;
   };
@@ -450,7 +427,6 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     if (text.kind === 'binary') return BINARY_FILE_TEXT;
     if (!text.truncated) return text.text;
 
-    // FileDocument only detects the line cap, so a byte-capped file needs the extra line to surface the note.
     return `${text.text}\n${FILE_TRUNCATED_NOTE}`;
   };
 
@@ -587,31 +563,16 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   list.setFiles(state.files, state.staged, state.selected);
 
   tui.setLayoutRoot(
-    new VStack([
-      { component: tabs, basis: 'auto' },
-      { component: header, basis: 'auto' },
-      {
-        component: tree,
-        grow: 1,
-        minSize: 1,
-        visible: () => state.mode === 'files' && state.treeView === 'tree',
-      },
-      {
-        component: filePane.view,
-        grow: 1,
-        minSize: 1,
-        visible: () => state.mode === 'files' && state.treeView === 'file',
-      },
-      { component: list, grow: 1, minSize: 1, visible: () => state.mode === 'git' && state.view === 'list' },
-      { component: diff.view, grow: 1, minSize: 1, visible: () => state.mode === 'git' && state.view === 'diff' },
-      { component: log.view, grow: 1, minSize: 1, visible: () => state.mode === 'git' && state.view === 'log' },
-      {
-        component: new Spacer(1),
-        basis: 'auto',
-        visible: (viewport) => viewport.height >= SPACER_MIN_ROWS,
-      },
-      { component: footer, basis: 'auto' },
-    ]),
+    createLayout({
+      tabBar: tabs,
+      header,
+      tree: { pane: tree, visible: () => state.mode === 'files' && state.treeView === 'tree' },
+      filePane: { pane: filePane.view, visible: () => state.mode === 'files' && state.treeView === 'file' },
+      list: { pane: list, visible: () => state.mode === 'git' && state.view === 'list' },
+      diff: { pane: diff.view, visible: () => state.mode === 'git' && state.view === 'diff' },
+      log: { pane: log.view, visible: () => state.mode === 'git' && state.view === 'log' },
+      footer,
+    }),
   );
   tui.setFocus(tree);
 
@@ -681,14 +642,8 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
         }
 
         if (matchesKey(data, 'c')) {
+          showList();
           showCommitBox();
-          return { consume: true };
-        }
-
-        const printableInLog = printableChar(data);
-        if (printableInLog !== undefined && !VIEW_BOUND_KEYS.has(printableInLog)) {
-          showCommitBox();
-          footer.handleInput(printableInLog);
           return { consume: true };
         }
 
@@ -718,6 +673,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       }
 
       if (matchesKey(data, 'c')) {
+        showList();
         showCommitBox();
         return { consume: true };
       }
@@ -730,13 +686,6 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       if (state.view === 'list' && matchesKey(data, 'escape')) {
         clearStatus(state);
         tui.requestRender();
-        return { consume: true };
-      }
-
-      const printable = printableChar(data);
-      if (printable !== undefined && !VIEW_BOUND_KEYS.has(printable)) {
-        showCommitBox();
-        footer.handleInput(printable);
         return { consume: true };
       }
 

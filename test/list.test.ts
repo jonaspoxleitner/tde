@@ -8,10 +8,14 @@ import { applyStatus, createState, type AppState } from '../src/state.ts';
 import { Footer } from '../src/ui/footer.ts';
 import { Header } from '../src/ui/header.ts';
 import { FileList } from '../src/ui/list.ts';
+import { TAB_BAR_HEIGHT } from '../src/ui/tabs.ts';
+import { TreePane } from '../src/ui/tree.ts';
 import { renderLines } from './helpers/render.ts';
+import { stubTui } from './helpers/tui.ts';
 
 const HOME = '\x1b[H';
 const END = '\x1b[F';
+const SHIFT_ENTER = '\x1b[13;2u';
 const PAGE_UP = '\x1b[5~';
 const PAGE_DOWN = '\x1b[6~';
 const CTRL_HOME = '\x1b[1;5H';
@@ -77,6 +81,7 @@ function assertCursorVisible(list: FileList): void {
 
 function footerFor(state: AppState): Footer {
   return new Footer(state, {
+    tui: stubTui(),
     onSubmit: () => {},
     onCancel: () => {},
     stagedCount: () => state.staged.size,
@@ -315,4 +320,92 @@ test('every pane row fits the given width', () => {
       assert.ok(visibleWidth(line) <= width, `width ${width}: "${line}" is ${visibleWidth(line)} wide`);
     }
   }
+});
+
+function repoState(entries: readonly StatusEntry[]): AppState {
+  const state = createState();
+  state.mode = 'git';
+  applyStatus(state, {
+    root: '/tmp/repo',
+    branch: 'main',
+    ahead: 0,
+    behind: 0,
+    detached: false,
+    unborn: false,
+    entries: [...entries],
+    ignored: [],
+  });
+  return state;
+}
+
+test('a second draft line shrinks each pane window without clipping its last row', () => {
+  const files = names(40, 'file');
+  const state = repoState(files);
+
+  const header = headerFor(state);
+  const footer = footerFor(state);
+  const paneRows = (): number => 24 - TAB_BAR_HEIGHT - header.height - footer.height - 1;
+
+  const list = new FileList({ visibleRows: paneRows });
+  list.setFiles(state.files, state.staged, state.selected);
+
+  const tree = new TreePane({ visibleRows: paneRows });
+  tree.setChildren(
+    '',
+    files.map((entry) => ({ name: entry.path, path: entry.path, kind: 'file' })),
+    false,
+  );
+
+  const shortRows = paneRows();
+  assert.equal(list.render(80).length, shortRows);
+  assert.equal(tree.render(80).length, shortRows);
+
+  footer.focused = true;
+  for (const char of 'test: spike') footer.handleInput(char);
+  footer.handleInput(SHIFT_ENTER);
+  for (const char of 'body one') footer.handleInput(char);
+
+  assert.equal(footer.height, 6);
+  assert.equal(paneRows(), shortRows - 1);
+
+  list.handleInput(END);
+  tree.handleInput(END);
+
+  const listRows = renderLines(list, 80);
+  const treeRows = renderLines(tree, 80);
+
+  assert.equal(listRows.length, paneRows());
+  assert.equal(treeRows.length, paneRows());
+  assert.ok(listRows.at(-1)?.includes('file-39.txt'), `list last row: "${listRows.at(-1)}"`);
+  assert.ok(treeRows.at(-1)?.includes('file-39.txt'), `tree last row: "${treeRows.at(-1)}"`);
+});
+
+test('hiding the commit box gives its three rows back to the panes', () => {
+  const files = names(40, 'file');
+  const state = repoState(files);
+  const header = headerFor(state);
+  const footer = footerFor(state);
+  const paneRows = (): number => 24 - TAB_BAR_HEIGHT - header.height - footer.height - 1;
+
+  const list = new FileList({ visibleRows: paneRows });
+  list.setFiles(state.files, state.staged, state.selected);
+
+  const tree = new TreePane({ visibleRows: paneRows });
+  tree.setChildren(
+    '',
+    files.map((entry) => ({ name: entry.path, path: entry.path, kind: 'file' })),
+    false,
+  );
+
+  assert.equal(footer.height, 5);
+  const withBox = paneRows();
+  assert.equal(list.render(80).length, withBox);
+  assert.equal(tree.render(80).length, withBox);
+
+  state.mode = 'files';
+
+  assert.equal(footer.height, 2);
+  assert.equal(paneRows(), withBox + 3);
+  assert.equal(renderLines(list, 80).length, paneRows());
+  assert.equal(renderLines(tree, 80).length, paneRows());
 });

@@ -306,6 +306,17 @@ test('commit reads its message from stdin and commits the index', async (t) => {
   assert.equal(entryFor(await readStatus(repo.dir), 'untracked.txt').untracked, true);
 });
 
+test('commit stores the body below the subject', async (t) => {
+  const repo = await makeRepo();
+  t.after(repo.cleanup);
+
+  const result = await commit(repo.dir, 'subject\n\nbody one\nbody two\n');
+
+  assert.equal(result.code, 0, result.output);
+  assert.equal((await git(repo.dir, ['log', '-1', '--format=%s'])).trim(), 'subject');
+  assert.equal((await git(repo.dir, ['log', '-1', '--format=%b'])).trim(), 'body one\nbody two');
+});
+
 test('commit makes the first commit on an unborn HEAD', async (t) => {
   const repo = await makeUnbornRepo();
   t.after(repo.cleanup);
