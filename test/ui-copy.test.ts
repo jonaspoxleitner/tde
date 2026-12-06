@@ -4,17 +4,28 @@ import test from 'node:test';
 import { visibleWidth } from '@earendil-works/pi-tui';
 
 import type { StatusEntry } from '../src/git.ts';
-import { applyStatus, clearStatus, createState, setStatus, type AppState } from '../src/state.ts';
+import {
+  applyStatus,
+  clearStatus,
+  createState,
+  openFileInTree,
+  setStatus,
+  showTree,
+  type AppState,
+} from '../src/state.ts';
 import { error, meta, success } from '../src/theme.ts';
 import { Footer } from '../src/ui/footer.ts';
-import { Header } from '../src/ui/header.ts';
+import { Header, type TreeStats } from '../src/ui/header.ts';
 import { FileList } from '../src/ui/list.ts';
 import { renderLines, stripAnsi } from './helpers/render.ts';
 
-const LIST_HINTS = 'space stage · a all · c commit · enter diff · p pull · P push · q quit';
-const DIFF_HINTS = 'esc back · j/k scroll · p pull · P push · q quit';
+const LIST_HINTS = 'space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit';
+const DIFF_HINTS = 'esc back · j/k scroll · tab files · p pull · P push · q quit';
 const COMMIT_HINTS = 'enter commit · esc cancel';
 const LOG_HINTS = 'esc dismiss · j/k scroll · q quit';
+const TREE_HINTS = 'enter open · ←/→ fold · tab git · r refresh · q quit';
+const FILE_HINTS = 'esc back · j/k scroll · tab git · q quit';
+const NO_TREE_STATS: TreeStats = { files: 0, truncated: false };
 
 function modified(path: string): StatusEntry {
   return { path, index: '.', worktree: 'M', untracked: false };
@@ -26,6 +37,7 @@ function staged(path: string): StatusEntry {
 
 function stateWith(entries: StatusEntry[]): AppState {
   const state = createState();
+  state.mode = 'git';
   applyStatus(state, {
     root: '/tmp/repo',
     branch: 'main',
@@ -48,8 +60,8 @@ function footerFor(state: AppState): Footer {
   });
 }
 
-function headerFor(state: AppState, diffPath: string | null = null): Header {
-  return new Header(state, { diffPath: () => diffPath });
+function headerFor(state: AppState, diffPath: string | null = null, stats: TreeStats = NO_TREE_STATS): Header {
+  return new Header(state, { diffPath: () => diffPath, repoName: 'tde', treeStats: () => stats });
 }
 
 function hintLine(state: AppState): string {
@@ -74,12 +86,29 @@ test('the hint line follows the active view', () => {
   assert.equal(stripAnsi(footer.render(120)[3] ?? '').trim(), COMMIT_HINTS);
 });
 
+test('the hint line follows the files tree and preview', () => {
+  const state = stateWith([modified('a.txt')]);
+  state.mode = 'files';
+
+  assert.equal(hintLine(state), TREE_HINTS);
+
+  openFileInTree(state, 'a.txt');
+  assert.equal(hintLine(state), FILE_HINTS);
+
+  showTree(state);
+  assert.equal(hintLine(state), TREE_HINTS);
+});
+
 test('hint lines truncate at narrow widths', () => {
   const state = stateWith([modified('a.txt')]);
 
-  for (const width of [20, 30, 80, 120]) {
-    const line = footerFor(state).render(width)[3] ?? '';
-    assert.ok(visibleWidth(line) <= width, `width ${width}: "${stripAnsi(line)}"`);
+  for (const mode of ['git', 'files'] as const) {
+    state.mode = mode;
+
+    for (const width of [20, 30, 80, 120]) {
+      const line = footerFor(state).render(width)[3] ?? '';
+      assert.ok(visibleWidth(line) <= width, `${mode} width ${width}: "${stripAnsi(line)}"`);
+    }
   }
 });
 
@@ -145,6 +174,28 @@ test('the diff header titles the file with its diff mode', () => {
   assert.deepEqual(renderLines(headerFor(state, 'src/x.ts'), 80), [' src/x.ts · staged']);
   assert.deepEqual(renderLines(headerFor(state, 'src/y.ts'), 80), [' src/y.ts · worktree']);
   assert.deepEqual(renderLines(headerFor(state, 'gone.ts'), 80), [' gone.ts']);
+});
+
+test('the files header names the repository and counts the loaded files', () => {
+  const state = stateWith([]);
+  state.mode = 'files';
+
+  assert.deepEqual(renderLines(headerFor(state), 80), [' tde · 0 files']);
+  assert.deepEqual(renderLines(headerFor(state, null, { files: 1, truncated: false }), 80), [' tde · 1 file']);
+  assert.deepEqual(renderLines(headerFor(state, null, { files: 12, truncated: true }), 80), [
+    ' tde · 12 files · truncated',
+  ]);
+});
+
+test('the files header titles the open preview with its path', () => {
+  const state = stateWith([]);
+  state.mode = 'files';
+  openFileInTree(state, 'src/main.ts');
+
+  assert.deepEqual(renderLines(headerFor(state), 80), [' src/main.ts']);
+
+  showTree(state);
+  assert.deepEqual(renderLines(headerFor(state), 80), [' tde · 0 files']);
 });
 
 test('status words appear only at 50 columns or wider and rows truncate with an ellipsis', () => {

@@ -2,6 +2,10 @@ import { indexHasChanges, readStatus, type Status, type StatusEntry } from './gi
 
 export type View = 'list' | 'diff' | 'log';
 
+export type Mode = 'git' | 'files';
+
+export type TreeView = 'tree' | 'file';
+
 export type StatusTone = 'neutral' | 'success' | 'error';
 
 export type AppState = {
@@ -14,6 +18,11 @@ export type AppState = {
   staged: Set<string>;
   selected: number;
   view: View;
+  mode: Mode;
+  treeExpanded: Set<string>;
+  treeSelected: string | null;
+  treeView: TreeView;
+  filePath: string | null;
   statusLine: string;
   statusTone: StatusTone;
 };
@@ -29,9 +38,45 @@ export function createState(): AppState {
     staged: new Set(),
     selected: 0,
     view: 'list',
+    mode: 'files',
+    treeExpanded: new Set(),
+    treeSelected: null,
+    treeView: 'tree',
+    filePath: null,
     statusLine: '',
     statusTone: 'neutral',
   };
+}
+
+export function setMode(state: AppState, mode: Mode): void {
+  state.mode = mode;
+}
+
+export function selectTree(state: AppState, path: string | null): void {
+  state.treeSelected = path;
+}
+
+export function toggleDir(state: AppState, path: string, expanded: boolean): void {
+  if (expanded) {
+    state.treeExpanded.add(path);
+    return;
+  }
+
+  state.treeExpanded.delete(path);
+  const prefix = `${path}/`;
+  for (const dirPath of [...state.treeExpanded]) {
+    if (dirPath.startsWith(prefix)) state.treeExpanded.delete(dirPath);
+  }
+}
+
+export function openFileInTree(state: AppState, path: string): void {
+  state.treeSelected = path;
+  state.filePath = path;
+  state.treeView = 'file';
+}
+
+export function showTree(state: AppState): void {
+  state.treeView = 'tree';
 }
 
 export function setStatus(state: AppState, tone: StatusTone, line: string): void {

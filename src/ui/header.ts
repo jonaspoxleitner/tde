@@ -6,8 +6,12 @@ import { accent, label, meta, value, warning } from '../theme.ts';
 
 export const HEADER_HEIGHT = 1;
 
+export type TreeStats = { files: number; truncated: boolean };
+
 export type HeaderOptions = {
   diffPath: () => string | null;
+  repoName: string;
+  treeStats: () => TreeStats;
 };
 
 export class Header implements Component {
@@ -24,8 +28,27 @@ export class Header implements Component {
   invalidate(): void {}
 
   render(width: number): readonly string[] {
+    if (this.state.mode === 'files') return [truncateToWidth(this.filesLine(), width, '…')];
+
     const line = this.state.view === 'diff' ? this.diffLine() : this.listLine(width);
     return [truncateToWidth(line, width, '…')];
+  }
+
+  private filesLine(): string {
+    if (this.state.treeView === 'file') return this.previewLine();
+
+    const { files, truncated } = this.options.treeStats();
+    const count = `${accent(String(files))} ${label(files === 1 ? 'file' : 'files')}`;
+    const capped = truncated ? ` ${meta('·')} ${label('truncated')}` : '';
+
+    return ` ${value(this.options.repoName)} ${meta('·')} ${count}${capped}`;
+  }
+
+  private previewLine(): string {
+    const path = this.state.filePath;
+    if (path === null) return ` ${value('file')}`;
+
+    return ` ${value(path)}`;
   }
 
   private listLine(width: number): string {

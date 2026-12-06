@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { visibleWidth, type TuiMouseEvent } from '@earendil-works/pi-tui';
+
+import { accent, label, selectedRow } from '../src/theme.ts';
+import { TabBar, type Tab } from '../src/ui/tabs.ts';
+import { renderLines, stripAnsi } from './helpers/render.ts';
+
+const FILES_X = 2;
+const SEPARATOR_X = 6;
+const GIT_X = 10;
+
+function click(x: number): TuiMouseEvent {
+  return {
+    type: 'click',
+    button: 'left',
+    x,
+    y: 0,
+    screenX: x,
+    screenY: 0,
+    width: 80,
+    height: 1,
+    shift: false,
+    alt: false,
+    ctrl: false,
+  };
+}
+
+test('renders both tabs and paints the active one', () => {
+  const bar = new TabBar();
+
+  assert.deepEqual(renderLines(bar, 80), [' Files | Git']);
+  assert.ok(bar.render(80)[0]?.includes(selectedRow(accent('Files'))));
+  assert.ok(bar.render(80)[0]?.includes(label('Git')));
+
+  bar.setActive('git');
+
+  assert.ok(bar.render(80)[0]?.includes(label('Files')));
+  assert.ok(bar.render(80)[0]?.includes(selectedRow(accent('Git'))));
+});
+
+test('clicking a tab label selects it and clicking the gap does nothing', () => {
+  const bar = new TabBar();
+  const selected: Tab[] = [];
+  bar.onSelect = (tab) => selected.push(tab);
+
+  assert.equal(bar.handleMouse(click(FILES_X))?.handled, true);
+  assert.equal(bar.handleMouse(click(SEPARATOR_X)), undefined);
+  assert.equal(bar.handleMouse(click(GIT_X))?.handled, true);
+
+  assert.deepEqual(selected, ['files', 'git']);
+});
+
+test('non-click mouse events are ignored', () => {
+  const bar = new TabBar();
+  let selected = 0;
+  bar.onSelect = () => (selected += 1);
+
+  assert.equal(bar.handleMouse({ ...click(FILES_X), type: 'press' }), undefined);
+  assert.equal(selected, 0);
+});
+
+test('the tab row fits narrow widths and truncates labels with an ellipsis', () => {
+  for (const width of [20, 30, 40, 80, 120]) {
+    const [line = ''] = new TabBar().render(width);
+    assert.ok(visibleWidth(line) <= width, `width ${width}: "${line}"`);
+  }
+
+  const [narrow = ''] = new TabBar().render(5);
+  assert.equal(stripAnsi(narrow), ' Fil…');
+  assert.ok(visibleWidth(narrow) <= 5);
+});

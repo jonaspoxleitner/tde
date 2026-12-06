@@ -85,7 +85,11 @@ function footerFor(state: AppState): Footer {
 }
 
 function headerFor(state: AppState): Header {
-  return new Header(state, { diffPath: () => null });
+  return new Header(state, {
+    diffPath: () => null,
+    repoName: 'repo',
+    treeStats: () => ({ files: 0, truncated: false }),
+  });
 }
 
 test('the window keeps the selected row visible while moving down', () => {
@@ -287,6 +291,7 @@ test('a click on a group heading or outside the rows is ignored', () => {
 test('every pane row fits the given width', () => {
   const entries = [changed('a/deeply/nested/path/that/keeps/going.txt'), modified('x.txt'), untracked('new file.txt')];
   const state = createState();
+  state.mode = 'git';
   applyStatus(state, {
     root: '/tmp/repo',
     branch: 'feature/a-branch-name-that-is-long',

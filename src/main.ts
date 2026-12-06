@@ -2,6 +2,7 @@
 import path from 'node:path';
 
 import {
+  type Component,
   decodePrintableKey,
   matchesKey,
   ProcessTerminal,
@@ -26,13 +27,28 @@ import {
   type Status,
   type SyncResult,
 } from './git.ts';
-import { clearStatus, createState, refresh, setStatus, type AppState } from './state.ts';
+import { readDirectory, readFileText, type TreeEntry } from './files.ts';
+import {
+  clearStatus,
+  createState,
+  openFileInTree,
+  refresh,
+  selectTree,
+  setMode,
+  setStatus,
+  showTree,
+  toggleDir,
+  type AppState,
+} from './state.ts';
 import { setAppearance } from './theme.ts';
 import { DiffPane } from './ui/diff.ts';
+import { FilePane } from './ui/file-pane.ts';
 import { Footer } from './ui/footer.ts';
-import { Header } from './ui/header.ts';
+import { Header, type TreeStats } from './ui/header.ts';
 import { FileList } from './ui/list.ts';
 import { LogPane } from './ui/log.ts';
+import { TAB_BAR_HEIGHT, TabBar, type Tab } from './ui/tabs.ts';
+import { TreePane } from './ui/tree.ts';
 import { DEBOUNCE_MS, startWatching, type WatchHandle } from './watch.ts';
 
 const USAGE = 'usage: tde git [--once] [--no-watch] [-C <path>]';
@@ -40,6 +56,10 @@ const COMMITTED_PREFIX = 'committed ';
 const WATCH_STOPPED = 'filesystem watching stopped — press r to refresh';
 const COMMIT_SHA = /^\[[^\]]+?\b([0-9a-f]{7,40})\]/m;
 const SPACER_MIN_ROWS = 14;
+const BINARY_FILE_TEXT = 'binary file (skipped)';
+const FILE_TRUNCATED_NOTE = '… file truncated';
+
+type DirectoryLoad = { entries: TreeEntry[]; truncated: boolean };
 
 type Options = {
   once: boolean;
@@ -158,7 +178,29 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     tui.invalidate();
     tui.requestRender();
   });
-  const header = new Header(state, { diffPath: () => diff.currentPath });
+  const directories = new Map<string, DirectoryLoad>();
+  const pendingDirs = new Set<string>();
+
+  const treeStats = (): TreeStats => {
+    let files = 0;
+    let truncated = false;
+
+    for (const dirPath of ['', ...state.treeExpanded]) {
+      const loaded = directories.get(dirPath);
+      if (loaded === undefined) continue;
+
+      files += loaded.entries.filter((entry) => entry.kind !== 'dir').length;
+      truncated = truncated || loaded.truncated;
+    }
+
+    return { files, truncated };
+  };
+
+  const header = new Header(state, {
+    diffPath: () => diff.currentPath,
+    repoName: path.basename(repo.root) || repo.root,
+    treeStats,
+  });
   const headerHeight = header.height;
 
   const footer = new Footer(state, {
@@ -172,9 +214,10 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   });
   const footerHeight = footer.height;
   const spacerRows = (): number => (terminal.rows >= SPACER_MIN_ROWS ? 1 : 0);
+  const paneRows = (): number => terminal.rows - TAB_BAR_HEIGHT - headerHeight - footerHeight - spacerRows();
 
   const list = new FileList({
-    visibleRows: () => terminal.rows - headerHeight - footerHeight - spacerRows(),
+    visibleRows: paneRows,
     onMove: (index) => {
       state.selected = index;
     },
@@ -190,11 +233,34 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
 
   const log = new LogPane();
 
+  const tabs = new TabBar({ onSelect: (tab) => switchTab(tab) });
+
+  const tree = new TreePane({
+    visibleRows: paneRows,
+    onOpenFile: (path) => openFile(path),
+    onToggleDir: (path, expanded) => expandTreeDir(path, expanded),
+    onMove: (path) => selectTree(state, path),
+  });
+
+  const filePane = new FilePane({
+    load: (path) => loadFile(path),
+    onUpdate: () => tui.requestRender(),
+  });
+
   let refreshing = false;
   let busy = 0;
   let pending = false;
   let mutedUntil = 0;
   let watcher: WatchHandle | undefined;
+
+  // A click focuses the ScrollView that wraps a pane, so map it back to the pane that owns the keys.
+  const paneOf = (component: Component | null): Component | null => {
+    if (component === filePane.view) return filePane;
+    if (component === diff.view) return diff;
+    if (component === log.view) return log;
+
+    return component;
+  };
 
   const stopWatching = (): void => {
     watcher?.close();
@@ -206,6 +272,92 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     mutedUntil = Date.now() + DEBOUNCE_MS;
   };
 
+  const loadDirectory = async (dirPath: string): Promise<void> => {
+    if (pendingDirs.has(dirPath)) return;
+
+    pendingDirs.add(dirPath);
+
+    try {
+      const listing = await readDirectory(repo.root, dirPath);
+      directories.set(dirPath, listing);
+      tree.setChildren(dirPath, listing.entries, listing.truncated);
+    } catch (error) {
+      directories.delete(dirPath);
+      tree.setError(dirPath, errorMessage(error));
+    } finally {
+      pendingDirs.delete(dirPath);
+      tui.requestRender();
+    }
+  };
+
+  const expandTreeDir = (dirPath: string, expanded: boolean): void => {
+    toggleDir(state, dirPath, expanded);
+    tree.setExpanded(state.treeExpanded);
+
+    if (expanded && !directories.has(dirPath)) void loadDirectory(dirPath);
+
+    tui.requestRender();
+  };
+
+  const reloadTree = async (): Promise<void> => {
+    const selected = tree.getSelectedPath();
+
+    for (const dirPath of [...directories.keys()]) {
+      if (dirPath === '' || state.treeExpanded.has(dirPath)) continue;
+      directories.delete(dirPath);
+    }
+
+    await Promise.all([...new Set(['', ...state.treeExpanded])].map((dirPath) => loadDirectory(dirPath)));
+
+    tree.setExpanded(state.treeExpanded);
+    tree.setSelected(selected);
+    state.treeSelected = tree.getSelectedPath();
+
+    if (state.treeView === 'file' && state.filePath !== null) await filePane.reload();
+  };
+
+  const focusActivePane = (): void => {
+    if (state.mode === 'files') {
+      tui.setFocus(state.treeView === 'file' ? filePane : tree);
+      return;
+    }
+
+    if (state.view === 'log') {
+      tui.setFocus(log);
+      return;
+    }
+
+    if (state.view === 'diff') {
+      tui.setFocus(diff);
+      return;
+    }
+
+    tui.setFocus(list);
+  };
+
+  const switchTab = (tab: Tab): void => {
+    if (state.mode === tab) return;
+
+    setMode(state, tab);
+    tabs.setActive(tab);
+    focusActivePane();
+    tui.requestRender();
+  };
+
+  const openFile = (path: string): void => {
+    openFileInTree(state, path);
+    filePane.open(path);
+    focusActivePane();
+    tui.requestRender();
+  };
+
+  const backToTree = (): void => {
+    showTree(state);
+    tree.setSelected(state.treeSelected);
+    focusActivePane();
+    tui.requestRender();
+  };
+
   const reload = async (options: { auto?: boolean } = {}): Promise<void> => {
     if (refreshing) return;
     refreshing = true;
@@ -215,7 +367,8 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       watcher?.setIgnoredDirs(status.ignored);
       list.setFiles(state.files, state.staged, state.selected);
       if (options.auto !== true) clearStatus(state);
-      if (state.view === 'diff') await diff.reload();
+      if (state.mode === 'git' && state.view === 'diff') await diff.reload();
+      if (state.mode === 'files') await reloadTree();
     } catch (error) {
       setStatus(state, 'error', errorMessage(error));
     } finally {
@@ -292,16 +445,25 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     return await readDiff(cwd, entry);
   };
 
+  const loadFile = async (path: string): Promise<string> => {
+    const text = await readFileText(repo.root, path);
+    if (text.kind === 'binary') return BINARY_FILE_TEXT;
+    if (!text.truncated) return text.text;
+
+    // FileDocument only detects the line cap, so a byte-capped file needs the extra line to surface the note.
+    return `${text.text}\n${FILE_TRUNCATED_NOTE}`;
+  };
+
   const openDiff = (path: string): void => {
     state.view = 'diff';
     diff.open(path);
-    tui.setFocus(diff);
+    focusActivePane();
     tui.requestRender();
   };
 
   const showList = (): void => {
     state.view = 'list';
-    tui.setFocus(list);
+    focusActivePane();
     tui.requestRender();
   };
 
@@ -426,10 +588,23 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
 
   tui.setLayoutRoot(
     new VStack([
+      { component: tabs, basis: 'auto' },
       { component: header, basis: 'auto' },
-      { component: list, grow: 1, minSize: 1, visible: () => state.view === 'list' },
-      { component: diff.view, grow: 1, minSize: 1, visible: () => state.view === 'diff' },
-      { component: log.view, grow: 1, minSize: 1, visible: () => state.view === 'log' },
+      {
+        component: tree,
+        grow: 1,
+        minSize: 1,
+        visible: () => state.mode === 'files' && state.treeView === 'tree',
+      },
+      {
+        component: filePane.view,
+        grow: 1,
+        minSize: 1,
+        visible: () => state.mode === 'files' && state.treeView === 'file',
+      },
+      { component: list, grow: 1, minSize: 1, visible: () => state.mode === 'git' && state.view === 'list' },
+      { component: diff.view, grow: 1, minSize: 1, visible: () => state.mode === 'git' && state.view === 'diff' },
+      { component: log.view, grow: 1, minSize: 1, visible: () => state.mode === 'git' && state.view === 'log' },
       {
         component: new Spacer(1),
         basis: 'auto',
@@ -438,7 +613,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       { component: footer, basis: 'auto' },
     ]),
   );
-  tui.setFocus(list);
+  tui.setFocus(tree);
 
   muteWatching();
   if (watching) {
@@ -472,9 +647,34 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       }
 
       const focused = tui.getFocusedComponent();
-      if (focused === footer) return undefined;
+      const pane = paneOf(focused);
+      if (pane === footer) return undefined;
 
-      if (focused === log) {
+      if (matchesKey(data, 'tab') || matchesKey(data, 'shift+tab')) {
+        switchTab(state.mode === 'files' ? 'git' : 'files');
+        return { consume: true };
+      }
+
+      if (state.mode === 'files') {
+        if (matchesKey(data, 'q')) {
+          quit();
+          return { consume: true };
+        }
+
+        if (matchesKey(data, 'r')) {
+          void reload();
+          return { consume: true };
+        }
+
+        if (state.treeView === 'file' && (matchesKey(data, 'escape') || matchesKey(data, 'backspace'))) {
+          backToTree();
+          return { consume: true };
+        }
+
+        return undefined;
+      }
+
+      if (pane === log) {
         if (matchesKey(data, 'q') || matchesKey(data, 'escape')) {
           showList();
           return { consume: true };
@@ -495,7 +695,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
         return undefined;
       }
 
-      if (focused !== list && focused !== diff) return undefined;
+      if (pane !== list && pane !== diff) return undefined;
 
       if (matchesKey(data, 'q')) {
         quit();
@@ -545,6 +745,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
 
     tui.start();
     void applyTerminalAppearance(tui);
+    void loadDirectory('');
   });
 }
 

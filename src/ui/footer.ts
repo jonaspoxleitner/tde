@@ -12,10 +12,12 @@ import { CommitBox, type CommitBoxOptions } from './commit.ts';
 
 export const FOOTER_HEIGHT = 4;
 
-const LIST_HINTS = 'space stage · a all · c commit · enter diff · p pull · P push · q quit';
-const DIFF_HINTS = 'esc back · j/k scroll · p pull · P push · q quit';
+const LIST_HINTS = 'space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit';
+const DIFF_HINTS = 'esc back · j/k scroll · tab files · p pull · P push · q quit';
 const COMMIT_HINTS = 'enter commit · esc cancel';
 const LOG_HINTS = 'esc dismiss · j/k scroll · q quit';
+const TREE_HINTS = 'enter open · ←/→ fold · tab git · r refresh · q quit';
+const FILE_HINTS = 'esc back · j/k scroll · tab git · q quit';
 
 const TONES: Record<StatusTone, Paint> = {
   neutral: meta,
@@ -74,6 +76,9 @@ export class Footer implements Component, Focusable {
 
   private hints(): string {
     if (this.focused) return COMMIT_HINTS;
+
+    if (this.state.mode === 'files') return this.state.treeView === 'file' ? FILE_HINTS : TREE_HINTS;
+
     if (this.state.view === 'diff') return DIFF_HINTS;
     if (this.state.view === 'log') return LOG_HINTS;
 

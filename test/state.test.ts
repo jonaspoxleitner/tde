@@ -2,7 +2,16 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { Status, StatusEntry } from '../src/git.ts';
-import { applyStatus, createState, type AppState } from '../src/state.ts';
+import {
+  applyStatus,
+  createState,
+  openFileInTree,
+  selectTree,
+  setMode,
+  showTree,
+  toggleDir,
+  type AppState,
+} from '../src/state.ts';
 
 function changed(path: string): StatusEntry {
   return { path, index: 'M', worktree: '.', untracked: false };
@@ -83,4 +92,63 @@ test('refresh groups untracked files after tracked changes', () => {
     ['b.txt', 'a.txt', 'new.txt'],
   );
   assert.equal(state.selected, 0);
+});
+
+test('the pane opens on the files tree', () => {
+  const state = createState();
+
+  assert.equal(state.mode, 'files');
+  assert.equal(state.treeView, 'tree');
+  assert.equal(state.filePath, null);
+  assert.deepEqual([...state.treeExpanded], []);
+});
+
+test('switching tabs restores the view each tab was left in', () => {
+  const state = createState();
+  state.view = 'diff';
+
+  setMode(state, 'files');
+  assert.equal(state.view, 'diff');
+
+  setMode(state, 'git');
+  assert.equal(state.view, 'diff');
+
+  openFileInTree(state, 'src/main.ts');
+  setMode(state, 'git');
+  setMode(state, 'files');
+  assert.equal(state.treeView, 'file');
+  assert.equal(state.filePath, 'src/main.ts');
+});
+
+test('opening a file selects it and esc returns to the tree with the same path', () => {
+  const state = createState();
+
+  openFileInTree(state, 'src/tree.ts');
+  assert.equal(state.treeSelected, 'src/tree.ts');
+  assert.equal(state.filePath, 'src/tree.ts');
+  assert.equal(state.treeView, 'file');
+
+  selectTree(state, 'README.md');
+  showTree(state);
+
+  assert.equal(state.treeView, 'tree');
+  assert.equal(state.filePath, 'src/tree.ts');
+  assert.equal(state.treeSelected, 'README.md');
+});
+
+test('expanding a directory records it and collapsing drops its descendants', () => {
+  const state = createState();
+
+  toggleDir(state, 'src', true);
+  toggleDir(state, 'src/ui', true);
+  toggleDir(state, 'src/ui/tabs', true);
+  toggleDir(state, 'docs', true);
+
+  assert.deepEqual([...state.treeExpanded], ['src', 'src/ui', 'src/ui/tabs', 'docs']);
+
+  toggleDir(state, 'src', false);
+  assert.deepEqual([...state.treeExpanded], ['docs']);
+
+  toggleDir(state, 'docs', false);
+  assert.deepEqual([...state.treeExpanded], []);
 });
