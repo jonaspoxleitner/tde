@@ -2,6 +2,8 @@ import type { Dirent } from 'node:fs';
 import { open, readdir, realpath, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 
+import { imageMime, MAX_IMAGE_BYTES, toImageData, type ImageData } from './images.ts';
+
 export const MAX_DIR_ENTRIES = 2000;
 export const MAX_FILE_BYTES = 1 << 20;
 export const MAX_FILE_LINES = 20_000;
@@ -23,7 +25,13 @@ export type DirectoryListing = {
   truncated: boolean;
 };
 
-export type FileText = { kind: 'text'; text: string; truncated: boolean } | { kind: 'binary' };
+export type FileContent =
+  | { kind: 'text'; text: string; truncated: boolean }
+  | { kind: 'binary' }
+  | { kind: 'image'; image: ImageData }
+  | { kind: 'image-too-large'; bytes: number };
+
+type FileRead = { bytes: Buffer; size: number };
 
 function displayPath(relPath: string): string {
   return relPath === '' ? '.' : relPath;
@@ -129,7 +137,7 @@ function limitLines(text: string): { text: string; truncated: boolean } {
   return { text: lines.slice(0, MAX_FILE_LINES).join('\n'), truncated: true };
 }
 
-async function readHead(target: string, relPath: string): Promise<{ bytes: Buffer; oversized: boolean }> {
+async function readAtMost(target: string, relPath: string, limit: number): Promise<FileRead> {
   let handle: FileHandle;
   try {
     handle = await open(target, 'r');
@@ -138,11 +146,11 @@ async function readHead(target: string, relPath: string): Promise<{ bytes: Buffe
   }
 
   try {
-    const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);
+    const { size } = await handle.stat();
+    const buffer = Buffer.alloc(Math.min(size, limit));
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    const shown = Math.min(bytesRead, MAX_FILE_BYTES);
 
-    return { bytes: buffer.subarray(0, shown), oversized: bytesRead > MAX_FILE_BYTES };
+    return { bytes: buffer.subarray(0, bytesRead), size };
   } catch (error) {
     throw fileFailure(relPath, error);
   } finally {
@@ -150,14 +158,25 @@ async function readHead(target: string, relPath: string): Promise<{ bytes: Buffe
   }
 }
 
-export async function readFileText(root: string, relPath: string): Promise<FileText> {
+export async function readFileContent(root: string, relPath: string): Promise<FileContent> {
   assertRepoPath(relPath);
   const target = await resolveInside(root, relPath);
-  const { bytes, oversized } = await readHead(target, relPath);
+  const { bytes, size } = await readAtMost(target, relPath, MAX_FILE_BYTES);
+  const mime = imageMime(bytes);
+
+  if (mime !== null) {
+    if (size > MAX_IMAGE_BYTES) return { kind: 'image-too-large', bytes: size };
+
+    const complete = size > bytes.length ? (await readAtMost(target, relPath, MAX_IMAGE_BYTES)).bytes : bytes;
+    const image = toImageData(complete, mime);
+    if (image !== null) return { kind: 'image', image };
+
+    return { kind: 'binary' };
+  }
 
   if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return { kind: 'binary' };
 
   const limited = limitLines(bytes.toString('utf8'));
 
-  return { kind: 'text', text: limited.text, truncated: limited.truncated || oversized };
+  return { kind: 'text', text: limited.text, truncated: limited.truncated || size > MAX_FILE_BYTES };
 }

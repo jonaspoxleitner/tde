@@ -1,13 +1,18 @@
 import { getKeybindings, matchesKey, ScrollView, truncateToWidth, type Component } from '@earendil-works/pi-tui';
 
 import { error, meta } from '../theme.ts';
+import { normalizeContent, textOf, type PaneContent } from './content.ts';
 
 const ELLIPSIS = '…';
 const DEFAULT_LOADING_LABEL = 'loading …';
 
 export type PathPaneOptions = {
-  load: (path: string) => Promise<string>;
-  createDocument: (readText: () => string) => Component;
+  load: (path: string) => Promise<string | PaneContent>;
+  createDocument: (
+    content: () => PaneContent,
+    viewportRows: () => number,
+    currentPath: () => string | null,
+  ) => Component;
   onUpdate?: () => void;
   loadingLabel?: string;
 };
@@ -17,9 +22,9 @@ export class PathPane implements Component {
   readonly view: ScrollView;
   loading = false;
   error = '';
-  text = '';
 
-  private readonly load: (path: string) => Promise<string>;
+  private content: PaneContent = { kind: 'text', text: '' };
+  private readonly load: (path: string) => Promise<string | PaneContent>;
   private readonly onUpdate: (() => void) | undefined;
   private readonly document: Component;
   private readonly loadingLabel: string;
@@ -29,7 +34,11 @@ export class PathPane implements Component {
   constructor(options: PathPaneOptions) {
     this.load = options.load;
     this.onUpdate = options.onUpdate;
-    this.document = options.createDocument(() => this.text);
+    this.document = options.createDocument(
+      () => this.content,
+      () => this.viewportRows,
+      () => this.path,
+    );
     this.loadingLabel = options.loadingLabel ?? DEFAULT_LOADING_LABEL;
     this.view = new ScrollView(this, { scrollbar: 'auto', follow: 'none' });
   }
@@ -38,9 +47,17 @@ export class PathPane implements Component {
     return this.path;
   }
 
+  get viewportRows(): number {
+    return this.view.viewportHeight;
+  }
+
+  get text(): string {
+    return textOf(this.content);
+  }
+
   open(path: string): void {
     this.path = path;
-    this.text = '';
+    this.content = { kind: 'text', text: '' };
     this.error = '';
     this.view.scrollToStart();
     void this.reload();
@@ -56,10 +73,10 @@ export class PathPane implements Component {
     this.onUpdate?.();
 
     try {
-      const text = await this.load(path);
+      const content = normalizeContent(await this.load(path));
       if (seq !== this.requestSeq) return;
 
-      this.text = text;
+      this.content = content;
     } catch (error) {
       if (seq !== this.requestSeq) return;
 

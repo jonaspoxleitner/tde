@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 
-import { MAX_DIR_ENTRIES, MAX_FILE_BYTES, MAX_FILE_LINES, readDirectory, readFileText } from '../src/files.ts';
+import { MAX_DIR_ENTRIES, MAX_FILE_BYTES, MAX_FILE_LINES, readDirectory, readFileContent } from '../src/files.ts';
+import { MAX_IMAGE_BYTES } from '../src/images.ts';
+import { BLUE_1X1_PNG, RED_1X1_PNG } from './helpers/images.ts';
 
 type Fixture = {
   base: string;
@@ -22,7 +24,7 @@ async function makeRoot(t: TestContext): Promise<Fixture> {
 }
 
 async function readText(root: string, relPath: string): Promise<{ text: string; truncated: boolean }> {
-  const result = await readFileText(root, relPath);
+  const result = await readFileContent(root, relPath);
   assert.ok(result.kind === 'text', `expected text for ${relPath}`);
 
   return { text: result.text, truncated: result.truncated };
@@ -127,7 +129,7 @@ test('readDirectory rejects for an unreadable directory with the error code', as
   }
 });
 
-test('readFileText returns the file content unchanged', async (t) => {
+test('readFileContent returns the file content unchanged', async (t) => {
   const { root } = await makeRoot(t);
   await writeFile(join(root, 'notes.txt'), 'first\nsecond\n');
   await writeFile(join(root, 'empty.txt'), '');
@@ -136,28 +138,68 @@ test('readFileText returns the file content unchanged', async (t) => {
   assert.deepEqual(await readText(root, 'empty.txt'), { text: '', truncated: false });
 });
 
-test('readFileText preserves a file without a trailing newline', async (t) => {
+test('readFileContent preserves a file without a trailing newline', async (t) => {
   const { root } = await makeRoot(t);
   await writeFile(join(root, 'tail.txt'), 'no newline at the end');
 
   assert.deepEqual(await readText(root, 'tail.txt'), { text: 'no newline at the end', truncated: false });
 });
 
-test('readFileText reports a NUL byte in the first 8 KiB as binary', async (t) => {
+test('readFileContent reports a NUL byte in the first 8 KiB as binary', async (t) => {
   const { root } = await makeRoot(t);
   await writeFile(join(root, 'image.bin'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
 
-  assert.deepEqual(await readFileText(root, 'image.bin'), { kind: 'binary' });
+  assert.deepEqual(await readFileContent(root, 'image.bin'), { kind: 'binary' });
 });
 
-test('readFileText truncates at MAX_FILE_BYTES', async (t) => {
+test('readFileContent returns image data for a supported image', async (t) => {
+  const { root } = await makeRoot(t);
+  await writeFile(join(root, 'red.png'), RED_1X1_PNG);
+  await writeFile(join(root, 'blue.png'), BLUE_1X1_PNG);
+
+  assert.deepEqual(await readFileContent(root, 'red.png'), {
+    kind: 'image',
+    image: { base64: RED_1X1_PNG.toString('base64'), mimeType: 'image/png', widthPx: 1, heightPx: 1 },
+  });
+  assert.deepEqual(await readFileContent(root, 'blue.png'), {
+    kind: 'image',
+    image: { base64: BLUE_1X1_PNG.toString('base64'), mimeType: 'image/png', widthPx: 1, heightPx: 1 },
+  });
+});
+
+test('readFileContent reports an image over MAX_IMAGE_BYTES with its byte size', async (t) => {
+  const { root } = await makeRoot(t);
+  const oversized = Buffer.concat([RED_1X1_PNG, Buffer.alloc(MAX_IMAGE_BYTES)]);
+  await writeFile(join(root, 'huge.png'), oversized);
+
+  assert.deepEqual(await readFileContent(root, 'huge.png'), { kind: 'image-too-large', bytes: oversized.length });
+});
+
+test('readFileContent treats a truncated PNG header as binary', async (t) => {
+  const { root } = await makeRoot(t);
+  await writeFile(join(root, 'cut.png'), RED_1X1_PNG.subarray(0, 8));
+
+  assert.deepEqual(await readFileContent(root, 'cut.png'), { kind: 'binary' });
+});
+
+test('readFileContent keeps an svg as text', async (t) => {
+  const { root } = await makeRoot(t);
+  await writeFile(join(root, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>\n');
+
+  assert.deepEqual(await readText(root, 'icon.svg'), {
+    text: '<svg xmlns="http://www.w3.org/2000/svg"></svg>\n',
+    truncated: false,
+  });
+});
+
+test('readFileContent truncates at MAX_FILE_BYTES', async (t) => {
   const { root } = await makeRoot(t);
   await writeFile(join(root, 'big.txt'), 'a'.repeat(MAX_FILE_BYTES + 1024));
 
   assert.deepEqual(await readText(root, 'big.txt'), { text: 'a'.repeat(MAX_FILE_BYTES), truncated: true });
 });
 
-test('readFileText truncates at MAX_FILE_LINES', async (t) => {
+test('readFileContent truncates at MAX_FILE_LINES', async (t) => {
   const { root } = await makeRoot(t);
   const lines = Array.from({ length: MAX_FILE_LINES + 5 }, (_value, index) => `line ${index}`);
   await writeFile(join(root, 'long.txt'), lines.join('\n'));
@@ -168,37 +210,37 @@ test('readFileText truncates at MAX_FILE_LINES', async (t) => {
   });
 });
 
-test('readFileText rejects for a missing file', async (t) => {
+test('readFileContent rejects for a missing file', async (t) => {
   const { root } = await makeRoot(t);
 
-  await assert.rejects(readFileText(root, 'gone.txt'), { message: 'gone.txt no longer exists' });
+  await assert.rejects(readFileContent(root, 'gone.txt'), { message: 'gone.txt no longer exists' });
 });
 
-test('readFileText refuses a parent traversal', async (t) => {
+test('readFileContent refuses a parent traversal', async (t) => {
   const { base, root } = await makeRoot(t);
   await writeFile(join(base, 'outside.txt'), 'outside\n');
 
-  await assert.rejects(readFileText(root, '../outside.txt'), /outside repository/);
-  await assert.rejects(readFileText(root, 'sub/../../outside.txt'), /outside repository/);
+  await assert.rejects(readFileContent(root, '../outside.txt'), /outside repository/);
+  await assert.rejects(readFileContent(root, 'sub/../../outside.txt'), /outside repository/);
 });
 
-test('readFileText refuses an absolute path', async (t) => {
+test('readFileContent refuses an absolute path', async (t) => {
   const { base, root } = await makeRoot(t);
   await writeFile(join(base, 'outside.txt'), 'outside\n');
 
-  await assert.rejects(readFileText(root, join(base, 'outside.txt')), /outside repository/);
+  await assert.rejects(readFileContent(root, join(base, 'outside.txt')), /outside repository/);
 });
 
-test('readFileText refuses a symlink resolving outside the root', async (t) => {
+test('readFileContent refuses a symlink resolving outside the root', async (t) => {
   const { base, root } = await makeRoot(t);
   const outside = join(base, 'outside.txt');
   await writeFile(outside, 'outside\n');
   await symlink(outside, join(root, 'link.txt'));
 
-  await assert.rejects(readFileText(root, 'link.txt'), /outside repository/);
+  await assert.rejects(readFileContent(root, 'link.txt'), /outside repository/);
 });
 
-test('readFileText follows a symlink that resolves inside the root', async (t) => {
+test('readFileContent follows a symlink that resolves inside the root', async (t) => {
   const { root } = await makeRoot(t);
   await writeFile(join(root, 'real.txt'), 'inside\n');
   await symlink(join(root, 'real.txt'), join(root, 'alias.txt'));

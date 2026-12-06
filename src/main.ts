@@ -21,7 +21,9 @@ import {
   type SyncResult,
 } from './git.ts';
 import { aiConfig, buildPrompt, CANCELLED_MESSAGE, suggestMessage } from './ai.ts';
-import { readDirectory, readFileText, type TreeEntry } from './files.ts';
+import { readDirectory, readFileContent, type TreeEntry } from './files.ts';
+import { readImageDiff } from './image-diff.ts';
+import { formatBytes, MAX_IMAGE_BYTES } from './images.ts';
 import {
   clearStatus,
   createState,
@@ -36,6 +38,7 @@ import {
 } from './state.ts';
 import { setAppearance } from './theme.ts';
 import { NOTHING_STAGED_HINT } from './ui/commit.ts';
+import type { PaneContent } from './ui/content.ts';
 import { DiffPane } from './ui/diff.ts';
 import { FilePane } from './ui/file-pane.ts';
 import { Footer } from './ui/footer.ts';
@@ -428,19 +431,26 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     });
   };
 
-  const loadDiff = async (path: string): Promise<string> => {
+  const loadDiff = async (path: string): Promise<string | PaneContent> => {
     const entry = state.files.find((file) => file.path === path);
     if (entry === undefined) throw new Error(`${path} is no longer changed`);
+
+    const pair = await readImageDiff(cwd, repo.root, entry);
+    if (pair !== null) return { kind: 'image-pair', pair };
 
     return await readDiff(cwd, entry);
   };
 
-  const loadFile = async (path: string): Promise<string> => {
-    const text = await readFileText(repo.root, path);
-    if (text.kind === 'binary') return BINARY_FILE_TEXT;
-    if (!text.truncated) return text.text;
+  const loadFile = async (path: string): Promise<string | PaneContent> => {
+    const content = await readFileContent(repo.root, path);
+    if (content.kind === 'image') return { kind: 'image', image: content.image };
+    if (content.kind === 'image-too-large') {
+      return `image too large (${formatBytes(content.bytes)} — ${formatBytes(MAX_IMAGE_BYTES)} cap)`;
+    }
+    if (content.kind === 'binary') return BINARY_FILE_TEXT;
+    if (!content.truncated) return content.text;
 
-    return `${text.text}\n${FILE_TRUNCATED_NOTE}`;
+    return `${content.text}\n${FILE_TRUNCATED_NOTE}`;
   };
 
   const openDiff = (path: string): void => {

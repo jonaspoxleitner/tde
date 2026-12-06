@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 
-import { visibleWidth } from '@earendil-works/pi-tui';
+import {
+  resetCapabilitiesCache,
+  setCapabilities,
+  visibleWidth,
+  type TerminalCapabilities,
+} from '@earendil-works/pi-tui';
 
+import type { ImagePair } from '../src/image-diff.ts';
+import type { ImageData } from '../src/images.ts';
 import { addition, deletion, hunk, meta } from '../src/theme.ts';
 import { DiffDoc, DiffPane, MAX_DIFF_LINES } from '../src/ui/diff.ts';
+import { BLUE_1X1_PNG, RED_1X1_PNG } from './helpers/images.ts';
 import { renderLines } from './helpers/render.ts';
 
 const DIFF = [
@@ -21,6 +29,27 @@ const DIFF = [
 ].join('\n');
 
 const RULE_80 = meta('─'.repeat(80));
+const NO_IMAGES: TerminalCapabilities = { images: null, trueColor: false, hyperlinks: false };
+const KITTY: TerminalCapabilities = { images: 'kitty', trueColor: true, hyperlinks: false };
+
+const RED: ImageData = {
+  base64: RED_1X1_PNG.toString('base64'),
+  mimeType: 'image/png',
+  widthPx: 1,
+  heightPx: 1,
+};
+const BLUE: ImageData = {
+  base64: BLUE_1X1_PNG.toString('base64'),
+  mimeType: 'image/png',
+  widthPx: 1,
+  heightPx: 1,
+};
+const IMAGE_PAIR: ImagePair = { before: RED, after: BLUE, beforeLabel: 'HEAD', afterLabel: 'index' };
+
+function withCapabilities(t: TestContext, capabilities: TerminalCapabilities): void {
+  setCapabilities(capabilities);
+  t.after(() => resetCapabilitiesCache());
+}
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
@@ -183,4 +212,30 @@ test('a failed load renders the error instead of a diff', async () => {
   assert.equal(pane.loading, false);
   assert.equal(pane.error, 'diff failed');
   assert.deepEqual(renderLines(pane, 40), ['diff failed']);
+});
+
+test('a changed image renders as a before and after pair with source labels', async (t) => {
+  withCapabilities(t, NO_IMAGES);
+  const pane = new DiffPane({ load: async () => ({ kind: 'image-pair', pair: IMAGE_PAIR }) });
+
+  pane.open('logo.png');
+  await flush();
+
+  assert.equal(pane.text, '');
+  assert.deepEqual(renderLines(pane, 40), [
+    `${'before · HEAD'.padEnd(19)} after · index`,
+    `${'[Image: [image/p...'.padEnd(19)} [Image: [image/p...`,
+  ]);
+});
+
+test('an image pair never exceeds the viewport height', async (t) => {
+  withCapabilities(t, KITTY);
+  const pane = new DiffPane({ load: async () => ({ kind: 'image-pair', pair: IMAGE_PAIR }) });
+
+  pane.view.updateLayout(0, 3, () => {});
+  pane.open('logo.png');
+  await flush();
+
+  assert.equal(pane.viewportRows, 3);
+  assert.equal(pane.render(40).length, 3);
 });

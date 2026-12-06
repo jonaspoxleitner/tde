@@ -11,6 +11,7 @@ import {
   parseStatus,
   pull,
   push,
+  readBlob,
   readDiff,
   readStatus,
   stage,
@@ -21,6 +22,7 @@ import {
   type StatusEntry,
 } from '../src/git.ts';
 import { cloneRemote, git, makeRemoteRepo, makeRepo, makeUnbornRepo } from './helpers/mkrepo.ts';
+import { RED_1X1_PNG } from './helpers/images.ts';
 
 const HEADER = [
   '# branch.oid 1111111111111111111111111111111111111111',
@@ -219,6 +221,44 @@ test('readDiff reads an untracked file through --no-index', async (t) => {
 
   assert.match(diff, /^new file mode /m);
   assert.match(diff, /^\+new$/m);
+});
+
+test('readBlob returns the exact bytes of a HEAD blob', async (t) => {
+  const repo = await makeRepo();
+  t.after(repo.cleanup);
+
+  const bytes = await readBlob(repo.dir, 'HEAD:modified.txt');
+
+  assert.equal(bytes?.toString('utf8'), 'one\n');
+});
+
+test('readBlob reads the index blob from a :path spec', async (t) => {
+  const repo = await makeRepo();
+  t.after(repo.cleanup);
+
+  const bytes = await readBlob(repo.dir, ':staged.txt');
+
+  assert.equal(bytes?.toString('utf8'), 'first\nsecond\n');
+});
+
+test('readBlob keeps non-UTF-8 blob bytes intact', async (t) => {
+  const repo = await makeUnbornRepo();
+  t.after(repo.cleanup);
+  await writeFile(join(repo.dir, 'pixel.png'), RED_1X1_PNG);
+  await git(repo.dir, ['add', 'pixel.png']);
+
+  const bytes = await readBlob(repo.dir, ':pixel.png');
+
+  assert.ok(bytes !== null);
+  assert.equal(Buffer.compare(bytes, RED_1X1_PNG), 0);
+});
+
+test('readBlob returns null when the spec does not resolve', async (t) => {
+  const repo = await makeRepo();
+  t.after(repo.cleanup);
+
+  assert.equal(await readBlob(repo.dir, 'HEAD:missing.png'), null);
+  assert.equal(await readBlob(repo.dir, ':missing.png'), null);
 });
 
 test('stage stages only the given paths', async (t) => {

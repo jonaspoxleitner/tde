@@ -39,11 +39,15 @@ The tree lists the repository root and expands lazily: a directory is read the f
 
 Selecting a file opens a read-only view with the diff view's gutter, tab expansion, wrapping and scrolling. A file is read up to 1 MiB and 20,000 lines; a capped file ends with `… file truncated`, and a file with a NUL byte in its first 8 KiB renders `binary file (skipped)`. A deleted file renders an error line in place of its content and keeps focus, and `esc` or `backspace` returns to the tree with the cursor on the same path. Files under ignored paths refresh with `r` rather than automatically, because the watcher drops git-ignored paths.
 
+PNG, JPEG, GIF and WebP files are previewed as images instead of `binary file (skipped)`. The format comes from the file's magic bytes rather than its extension, so an SVG stays a text preview, and an image is read up to 10 MiB and scaled to fit the pane's width and height — it never scrolls, so `j`/`k` have nothing to move. A larger file renders `image too large (12.5 MiB — 10 MiB cap)`, and an animated GIF or WebP shows its first frame. Inline graphics need a terminal that speaks the Kitty graphics protocol (Kitty, Ghostty, WezTerm); anywhere else the image is one `[Image: …]` line naming the path, the mime type and the pixel dimensions. iTerm2 supports inline images only on the main screen, so it gets that line too: the pane runs on the alternate screen.
+
 ## The Git tab
 
 The file list shows what `git status` reports, with untracked files grouped under `untracked (N)`. `space` stages or unstages the selected file, `a` stages every change, and `enter` opens the file's diff. A click on a row's checkbox stages it; a click anywhere else on the row opens its diff. Staged state always comes from `git status`, so a `git add` in another pane shows up on `r`. A clean working tree renders `✓ nothing to commit`.
 
 The diff view numbers the lines from the correct side of the change and marks additions and deletions by color. `j`/`k` and the page keys scroll it, `esc` or `backspace` returns to the list, and `c` returns to the list with the commit box focused, so a message can be written mid-review.
+
+A changed image opens as two columns instead of a `binary file (skipped)` line. The `before` and `after` labels name the same sides the text diff would compare: `HEAD` ↔ `index` for a staged change, `index` ↔ `worktree` for an unstaged one, and `none` ↔ `worktree` for an untracked file; a staged rename reads its original path for `before`. A side with no image renders `(no image)` — the `before` of an untracked file, or the `after` of a deleted one, which is why deleting an image still shows the image it had. Both columns share the pane's width, are scaled to the viewport height, and never scroll, and a pane narrower than 24 columns renders `image diff (pane too narrow)`. A terminal without inline graphics shows each label with its own `[Image: …]` line. Files without image content keep the unified text diff, `binary file (skipped)` included.
 
 The commit box is a full composer: `enter` commits, `shift+enter` or `ctrl+j` starts a new line, and `esc` cancels while keeping the draft for the next `c`. It wraps long lines and keeps an undo history. The box appears only in the file list, the one view where `enter` commits; every other view renders just the status line and the hint row, and `c` from a diff or the log brings the list back with the box focused and the draft intact. Long messages are stored as git expects them: the first line is the subject, the rest is the body, and a body always follows the subject after exactly one blank line. The box keeps one content row while it is empty and grows with the message up to `max(5, 30% of the terminal rows)`, after which it scrolls and the rules carry an `↑ 3 more` / `↓ 2 more` label. The hint row under it reads `enter commit · shift+enter newline · esc cancel · ctrl+g suggest`. Submitting with nothing staged or an empty message does not run git; the footer says which it is. On success the message clears, the list reloads, and the footer shows `committed <sha>`. A failing hook or git error opens a scrollable log with the combined output: `j`/`k` and the page keys scroll it, `esc` or `q` dismisses it, and `c` returns to the list with the message box focused and the draft intact so the commit can be retried.
 
@@ -177,12 +181,13 @@ The palette is pi's own (`okhsl` values from the dark and light themes), resolve
 ## Limits
 
 - The Files tab lists up to 2000 entries per directory and reads up to 1 MiB or 20,000 lines per file.
+- An image is read up to 10 MiB, in the Files tab and in a diff alike. Inline rendering needs the Kitty graphics protocol; every other terminal gets the one-line `[Image: …]` placeholder.
 - Symlinks are shown as leaves and never expanded, so the tree cannot loop; a symlink that resolves outside the repository is refused on open.
 - One pane, one repository at a time.
 
 ## Out of scope
 
-Hunk and line staging, branch switching, log and graph views, stash, merge and rebase strategies, force push, amend, editing files in the pane, agent integration, a config file, themes, remote or server mode, and Windows.
+Hunk and line staging, side-by-side text diff, branch switching, log and graph views, stash, merge and rebase strategies, force push, amend, editing files in the pane, agent integration, a config file, themes, remote or server mode, and Windows.
 
 ## Development
 

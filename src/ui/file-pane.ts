@@ -1,8 +1,9 @@
+import type { PaneContent } from './content.ts';
 import { FileDocument } from './file-document.ts';
 import { PathPane } from './pane.ts';
 
 export type FilePaneOptions = {
-  load: (path: string) => Promise<string>;
+  load: (path: string) => Promise<string | PaneContent>;
   onUpdate?: () => void;
 };
 
@@ -11,7 +12,7 @@ export class FilePane extends PathPane {
     super({
       load: options.load,
       onUpdate: options.onUpdate,
-      createDocument: (readText) => new FileDocument(readText),
+      createDocument: (content, viewportRows, currentPath) => new FileDocument(content, viewportRows, currentPath),
     });
   }
 }

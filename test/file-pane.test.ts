@@ -1,8 +1,27 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 
+import { resetCapabilitiesCache, setCapabilities, type TerminalCapabilities } from '@earendil-works/pi-tui';
+
+import type { ImageData } from '../src/images.ts';
 import { FilePane } from '../src/ui/file-pane.ts';
+import { RED_1X1_PNG } from './helpers/images.ts';
 import { renderLines } from './helpers/render.ts';
+
+const NO_IMAGES: TerminalCapabilities = { images: null, trueColor: false, hyperlinks: false };
+const KITTY: TerminalCapabilities = { images: 'kitty', trueColor: true, hyperlinks: false };
+
+const RED: ImageData = {
+  base64: RED_1X1_PNG.toString('base64'),
+  mimeType: 'image/png',
+  widthPx: 1,
+  heightPx: 1,
+};
+
+function withCapabilities(t: TestContext, capabilities: TerminalCapabilities): void {
+  setCapabilities(capabilities);
+  t.after(() => resetCapabilitiesCache());
+}
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
@@ -74,4 +93,44 @@ test('a completion superseded by a newer load is discarded', async () => {
   assert.equal(pane.text, 'beta\n');
   assert.equal(pane.loading, false);
   assert.deepEqual(renderLines(pane, 40), ['   1 beta']);
+});
+
+test('renders an image instead of the file text', async (t) => {
+  withCapabilities(t, NO_IMAGES);
+  const pane = new FilePane({ load: async () => ({ kind: 'image', image: RED }) });
+
+  pane.open('logo.png');
+  await flush();
+
+  assert.equal(pane.text, '');
+  assert.deepEqual(renderLines(pane, 40), ['[Image: logo.png [image/png] 1x1]']);
+});
+
+test('an image preview never exceeds the viewport height', async (t) => {
+  withCapabilities(t, KITTY);
+  const pane = new FilePane({ load: async () => ({ kind: 'image', image: RED }) });
+
+  pane.view.updateLayout(0, 3, () => {});
+  pane.open('logo.png');
+  await flush();
+
+  assert.equal(pane.viewportRows, 3);
+  assert.equal(pane.render(40).length, 3);
+});
+
+test('switching from an image back to a text file renders the numbered text', async (t) => {
+  withCapabilities(t, NO_IMAGES);
+  const contents = new Map<string, string | { kind: 'image'; image: ImageData }>([
+    ['logo.png', { kind: 'image', image: RED }],
+    ['notes.txt', 'alpha\n'],
+  ]);
+  const pane = new FilePane({ load: async (path) => contents.get(path) ?? '' });
+
+  pane.open('logo.png');
+  await flush();
+  pane.open('notes.txt');
+  await flush();
+
+  assert.equal(pane.text, 'alpha\n');
+  assert.deepEqual(renderLines(pane, 40), ['   1 alpha']);
 });

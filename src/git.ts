@@ -54,6 +54,7 @@ export class GitError extends Error {
 type RawResult = {
   code: number;
   stdout: string;
+  stdoutBytes: Buffer;
   stderr: string;
   combined: string | null;
 };
@@ -105,9 +106,11 @@ async function runGit(root: string, args: string[], options: RunOptions = {}): P
         return;
       }
 
+      const stdoutBytes = Buffer.concat(stdout);
       resolve({
         code: code ?? -1,
-        stdout: Buffer.concat(stdout).toString('utf8'),
+        stdout: stdoutBytes.toString('utf8'),
+        stdoutBytes,
         stderr: Buffer.concat(stderr).toString('utf8'),
         combined: options.mergeOutput ? Buffer.concat(merged).toString('utf8') : null,
       });
@@ -276,6 +279,19 @@ export async function readDiff(cwd: string, entry: StatusEntry): Promise<string>
   }
 
   return result.stdout;
+}
+
+export async function readBlob(cwd: string, spec: string): Promise<Buffer | null> {
+  const root = await repoRoot(cwd);
+
+  try {
+    const result = await runGit(root, ['show', spec]);
+    if (result.code !== 0) return null;
+
+    return result.stdoutBytes;
+  } catch {
+    return null;
+  }
 }
 
 export async function stagedDiff(cwd: string): Promise<string> {
