@@ -4,13 +4,13 @@ import path from 'node:path';
 import { type Component, matchesKey, ProcessTerminal, TuiAltScreen, type TUI } from '@earendil-works/pi-tui';
 
 import {
+  branchCommits,
   commit,
   fetchRemote,
   indexHasChanges,
   pull,
   push,
   readDiff,
-  recentCommits,
   stage,
   stageAll,
   stagedDiff,
@@ -545,7 +545,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     tui.requestRender();
 
     try {
-      const [diff, subjects] = await Promise.all([stagedDiff(cwd), recentCommits(cwd)]);
+      const [diff, subjects] = await Promise.all([stagedDiff(cwd), branchCommits(cwd)]);
       const prompt = buildPrompt({ diff, subjects, branch: state.branch });
       const message = await suggestMessage(ai, prompt, { signal: controller.signal });
 

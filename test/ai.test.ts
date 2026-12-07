@@ -96,11 +96,24 @@ test('commitStyle reads this repository log as imperative', () => {
   assert.match(style.note, /imperative mood/);
 });
 
+test('commitStyle reads an all-lowercase log as lowercase', () => {
+  const style = commitStyle([
+    'tier 2 time recording',
+    'time record export',
+    'fix working times page behaviour',
+    'warning framework',
+  ]);
+
+  assert.equal(style.kind, 'lowercase');
+  assert.match(style.note, /lowercase imperative mood/);
+});
+
 test('commitStyle falls back on a thin log', () => {
   const style = commitStyle(['Add one thing']);
 
   assert.equal(style.kind, 'unknown');
-  assert.match(style.note, /imperative sentence case/);
+  assert.match(style.note, /imperative mood/);
+  assert.match(style.note, /match the casing of the examples/);
   assert.match(style.note, /no type prefix/);
   assert.match(style.note, /no trailing period/);
 });
@@ -122,9 +135,9 @@ test('buildPrompt carries the rules, style, branch, examples and diff', () => {
 
   for (const rule of [
     "Write a one-line commit message for the staged changes below, matching the style of this repository's recent commits.",
-    'Default to the dominant style of the examples; do not impose conventional commits unless they already dominate.',
+    'Default to the dominant style of the examples, including their casing; do not impose conventional commits unless they already dominate.',
     'Name the user-visible capability first; put specifics after a colon when needed.',
-    'Capitalized imperative mood, no type prefix, no trailing period, at most 72 characters, one line only.',
+    'Imperative mood, no type prefix, no trailing period, at most 72 characters, one line only.',
     'Describe what changed and why; do not list files.',
     'Reply with the commit message only — no preamble, no explanation, no code fences.',
   ]) {
@@ -141,7 +154,7 @@ test('buildPrompt keeps the fallback style when the log is empty', () => {
   const prompt = buildPrompt({ diff: '', subjects: [], branch: 'feature/x' });
 
   assert.match(prompt, /Recent commits:\n- \(no commits yet\)/);
-  assert.match(prompt, /imperative sentence case/);
+  assert.match(prompt, /imperative mood/);
   assert.match(prompt, /Branch: feature\/x/);
   assert.ok(prompt.endsWith('(no staged changes)'));
 });

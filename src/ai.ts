@@ -7,6 +7,7 @@ const MAX_OUTPUT_LABEL = '1 MiB';
 const MIN_STYLE_SAMPLE = 3;
 const CONVENTIONAL_SUBJECT = /^[a-z]+(\(.+\))?!?:/;
 const IMPERATIVE_SUBJECT = /^[A-Z][a-z]+(?: |:)/;
+const LOWERCASE_SUBJECT = /^[a-z]/;
 
 export const DEFAULT_TIMEOUT_MS = 90_000;
 export const MAX_DIFF_BYTES = 64 << 10;
@@ -20,7 +21,7 @@ export type AiConfig = {
 };
 
 export type CommitStyle = {
-  kind: 'conventional' | 'imperative' | 'unknown';
+  kind: 'conventional' | 'imperative' | 'lowercase' | 'unknown';
   note: string;
 };
 
@@ -37,16 +38,18 @@ export type SuggestOptions = {
 const STYLE_NOTES: Record<CommitStyle['kind'], string> = {
   conventional: 'conventional commits dominate — keep the type prefix, such as `feat: …`',
   imperative: 'capitalized imperative mood, details after a colon, no type prefix',
-  unknown: 'no consistent style detected — use imperative sentence case, no type prefix, no trailing period',
+  lowercase: 'lowercase imperative mood, details after a colon, no type prefix',
+  unknown:
+    'no consistent style detected — use imperative mood, no type prefix, no trailing period, and match the casing of the examples',
 };
 
 const RULES = [
   "Write a one-line commit message for the staged changes below, matching the style of this repository's recent commits.",
   '',
   'Rules:',
-  '- Default to the dominant style of the examples; do not impose conventional commits unless they already dominate.',
+  '- Default to the dominant style of the examples, including their casing; do not impose conventional commits unless they already dominate.',
   '- Name the user-visible capability first; put specifics after a colon when needed.',
-  '- Capitalized imperative mood, no type prefix, no trailing period, at most 72 characters, one line only.',
+  '- Imperative mood, no type prefix, no trailing period, at most 72 characters, one line only.',
   '- Describe what changed and why; do not list files.',
   '- Reply with the commit message only — no preamble, no explanation, no code fences.',
 ];
@@ -76,6 +79,10 @@ export function commitStyle(subjects: readonly string[]): CommitStyle {
 
   if (dominates(sample, (subject) => IMPERATIVE_SUBJECT.test(subject))) {
     return { kind: 'imperative', note: STYLE_NOTES.imperative };
+  }
+
+  if (dominates(sample, (subject) => LOWERCASE_SUBJECT.test(subject))) {
+    return { kind: 'lowercase', note: STYLE_NOTES.lowercase };
   }
 
   return { kind: 'unknown', note: STYLE_NOTES.unknown };

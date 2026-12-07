@@ -306,7 +306,36 @@ export async function stagedDiff(cwd: string): Promise<string> {
 
 export async function recentCommits(cwd: string, count = 20): Promise<string[]> {
   const root = await repoRoot(cwd);
-  const result = await runGit(root, ['log', '-n', String(count), '--format=%s']);
+  return await logSubjects(root, ['-n', String(count)]);
+}
+
+const BRANCH_BASES = ['origin/HEAD', 'main', 'master'];
+
+export async function branchCommits(cwd: string, count = 20): Promise<string[]> {
+  const root = await repoRoot(cwd);
+  const base = await branchBase(root);
+
+  if (base !== null) {
+    const subjects = await logSubjects(root, ['-n', String(count), `${base}..HEAD`]);
+    if (subjects.length > 0) return subjects;
+  }
+
+  return await logSubjects(root, ['-n', String(count)]);
+}
+
+// The merge base keeps main's later commits out of the range when the branch was cut from an older tip.
+async function branchBase(root: string): Promise<string | null> {
+  for (const ref of BRANCH_BASES) {
+    const result = await runGit(root, ['merge-base', 'HEAD', ref]);
+    const base = result.stdout.trim();
+    if (result.code === 0 && base !== '') return base;
+  }
+
+  return null;
+}
+
+async function logSubjects(root: string, args: string[]): Promise<string[]> {
+  const result = await runGit(root, ['log', '--format=%s', ...args]);
   if (result.code !== 0) return [];
 
   return result.stdout.split('\n').filter((line) => line !== '');
