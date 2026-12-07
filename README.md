@@ -1,6 +1,6 @@
 # tde
 
-A terminal development environment. `tde` opens a single pane with two tabs: `Files`, a browser for the working tree that opens any file as a read-only view, and `Git`, a review-first view of what changed that stages whole files, shows a file's diff, and commits a message with a subject and a body. The pane opens on `Files`, `tab` moves between the tabs, and each tab keeps its own place. It runs as an ordinary terminal program — inside a Rex split, `tmux`, or any PTY — and leaves the alternate screen exactly as it found it.
+A terminal development environment. `tde` opens a single pane with three tabs: `Files`, a browser for the working tree that opens any file as a read-only view, `Git`, a review-first view of what changed that stages whole files, shows a file's diff, and commits a message with a subject and a body, and `Scripts`, which runs the repository's shell scripts and make targets and streams their output. The pane opens on `Files`, `tab` cycles through the tabs, and each tab keeps its own place. It runs as an ordinary terminal program — inside a Rex split, `tmux`, or any PTY — and leaves the alternate screen exactly as it found it.
 
 - **Browse without leaving the terminal**: a lazily expanded tree of the repository, with the same gutter, tab expansion and wrapping the diff view uses.
 - **Review before committing**: see every change, stage whole files, read a diff, write a subject and a body, commit.
@@ -68,6 +68,18 @@ The staged diff goes to whatever provider `pi` is configured with, and `pi` runs
 | `TDE_AI_ARGS`       | empty   | Extra arguments, whitespace-split, appended to `--print --no-session --no-tools` |
 | `TDE_AI_TIMEOUT_MS` | `90000` | How long a suggestion may take before it is abandoned                            |
 
+## The Scripts tab
+
+The list holds the repository's runnable entries. A file is a shell script when its first two bytes are `#!` and its shebang names `bash`, `sh`, `zsh`, `dash` or `ksh`, directly or through `/usr/bin/env`; a target comes from `Makefile`, `makefile`, `GNUmakefile` or any `*.mk` file. Discovery goes through `git ls-files -z --cached --others --exclude-standard`, so `.gitignore` is honored for untracked files and a script under `node_modules/` or `dist/` normally never appears. Shell scripts are listed under `shell scripts (N)` sorted by path, then make targets under `make targets (N)`, sorted by file and target and labeled with the make file each one comes from. The header counts both kinds and appends `truncated` when a cap cut the list. Entering the tab scans the repository; `r` rescans, and so does a watcher event while the tab is active, and a rescan keeps the selected entry when it still exists. A repository with no entry renders `no scripts found · press r to rescan`.
+
+`enter` on the selected entry opens the args bar, one row prompted `args: `, prefilled with the arguments this entry was given so far; `enter` there runs the entry with the repository root as the working directory, an empty box runs it with no arguments at all and drops any earlier ones, and `esc` closes the bar, keeps the text for the next time, and leaves the list focused. A click on a row does the same as `enter`: it selects the row and opens the args bar, never starting a run. A shell script runs as `<interpreter> <file> <args>` from the repository root and a make target as `make -C <dir> -f <file> --no-print-directory <target> <args>`, with `<dir>` and `<file>` taken from the make file the target was found in, so a target in a `*.mk` fragment runs that fragment rather than a neighbouring `Makefile` and no `Entering directory` banner reaches the run view. The args line is split into argv tokens with `'…'`, `"…"` and `\` quoting a space, so a pipe, a glob or `$VAR` reaches the program as literal text and no shell ever runs; an unterminated quote is reported and nothing is spawned. The arguments live in the session only: they survive tab switches and rescans, and nothing is written to disk.
+
+A make entry whose own make file defines assignment names also shows a dimmed `vars: A, B, C` row under the args box, listing them. `tab` completes the last token to the first `NAME=` that matches what has been typed, repeated `tab` cycles forward through the other matches and wraps, `shift+tab` cycles backwards, and the tokens before it are left alone. A token that already holds `=`, an empty token, or one that matches no name is left untouched, and any other key starts the cycle over.
+
+Output streams into a scrollable run view that follows the end, merging what the program writes to stdout and stderr in arrival order, while the header names the entry with `running…` and the status line reads `running <label>`. When the program exits, the last line of the view reads `— exit 0` or `— exit 1`, and `esc` returns to the list with the entry still selected. `esc` while it runs cancels instead: the status line shows `cancelling…`, the child gets `SIGTERM` and then `SIGKILL` two seconds later, and the view ends with `— cancelled`. One run at a time: starting another while one is active is refused with `a run is already active — esc cancels it` instead of being queued, and `q` or `ctrl+c` stops the child and quits.
+
+A program has no PTY here: stdin reads nothing, so a script that prompts fails fast or has its prompt land in the run view, and a script that wants terminal control has nowhere to get it.
+
 ## Debug mode
 
 `tde git --once` prints the `Git` tab's status as plain text and never touches terminal modes:
@@ -82,11 +94,11 @@ It exits 0 after printing. Outside a repository it writes one error line to stde
 
 ## Keys
 
-The pane opens on the `Files` tab. `tab` and `shift+tab` switch between `Files` and `Git` from either tab's panes, and switching back restores the view that tab was left in. The `Git` tab keeps its file list, diff, and log; clicking a tab label works too. `ctrl+shift+f` searches what the pane is showing (`enter` next match, `esc` closes), and `q` or `ctrl+c` quits from any tab.
+The pane opens on the `Files` tab. `tab` moves `Files` → `Git` → `Scripts` and wraps, `shift+tab` reverses, and both work from any tab's panes. Switching back restores the view that tab was left in: the `Git` tab keeps its file list, diff, and log, and the `Scripts` tab keeps its list, its selection, and the arguments typed so far. Clicking a tab label works too. `ctrl+shift+f` searches what the pane is showing (`enter` next match, `esc` closes), and `q` or `ctrl+c` quits from any tab.
 
-The last row of the pane is a hint row, and each view names its own keys there: `space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit` in the list, `esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit` in a diff, `esc/q back · j/k scroll · pageup/pagedown page` in the log, `enter open · ←/→ fold · tab git · r refresh · q quit` in the tree, and `esc back · j/k scroll · pageup/pagedown page · tab git · q quit` in a preview. The hint row follows the view rather than the focus, so `enter commit · shift+enter newline · esc cancel · ctrl+g suggest` appears only while the commit box is focused in the list, `esc cancel · suggesting commit message…` while a suggestion runs, and a printable key in a diff, the log, or the `Files` tab never opens the box.
+The last row of the pane is a hint row, and each view names its own keys there: `space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit` in the list, `esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit` in a diff, `esc/q back · j/k scroll · pageup/pagedown page` in the log, `enter open · ←/→ fold · tab git · r refresh · q quit` in the tree, `esc back · j/k scroll · pageup/pagedown page · tab git · q quit` in a preview, `enter args · j/k move · tab files · r rescan · q quit` in the script list, `enter run · esc close` in the args bar — `enter run · tab complete · esc close` while the open entry has make variables — and `esc back/cancel · j/k scroll · pageup/pagedown page` in the run view. The hint row follows the view rather than the focus, so `enter commit · shift+enter newline · esc cancel · ctrl+g suggest` appears only while the commit box is focused in the list, `esc cancel · suggesting commit message…` while a suggestion runs, and a printable key in a diff, the log, or the `Files` tab never opens the box.
 
-The status line sits directly above the hint row with no blank row between them, and in the list the commit box sits directly above the status line. A document longer than the pane scrolls inside it: the tab bar, the header, the status line and the hint row keep their rows, so a 300-line preview or diff never clips the hint row or the pane's own last row.
+The status line sits directly above the hint row with no blank row between them, in the list the commit box sits directly above the status line, and in the script list the args bar does. A document longer than the pane scrolls inside it: the tab bar, the header, the status line and the hint row keep their rows, so a 300-line preview or diff never clips the hint row or the pane's own last row.
 
 The Files tree:
 
@@ -100,7 +112,7 @@ The Files tree:
 | `←`, `h`                 | Collapse a directory or jump to its parent |
 | `enter`                  | Open a directory, or a file's content      |
 | `space`                  | Fold or unfold a directory                 |
-| `tab`, `shift+tab`       | Switch to the `Git` tab                    |
+| `tab`, `shift+tab`       | Next or previous tab                       |
 | `r`                      | Refresh the tree and the open preview      |
 | `q`, `ctrl+c`            | Quit                                       |
 
@@ -114,7 +126,7 @@ The Files preview:
 | `pageup` / `pagedown`    | Scroll one page               |
 | `ctrl+home` / `ctrl+end` | Jump to the top or bottom     |
 | `esc`, `backspace`       | Back to the tree, cursor kept |
-| `tab`, `shift+tab`       | Switch to the `Git` tab       |
+| `tab`, `shift+tab`       | Next or previous tab          |
 | `q`, `ctrl+c`            | Quit                          |
 
 The Git tab — file list:
@@ -133,7 +145,7 @@ The Git tab — file list:
 | `p`                      | Pull (fast-forward only)             |
 | `P`                      | Push                                 |
 | `r`                      | Refresh from `git status`            |
-| `tab`, `shift+tab`       | Switch to the `Files` tab            |
+| `tab`, `shift+tab`       | Next or previous tab                 |
 | `esc`                    | Clear the status line                |
 | `q`, `ctrl+c`            | Quit                                 |
 
@@ -147,7 +159,7 @@ The diff view:
 | `esc`, `backspace`       | Back to the list                     |
 | `c`                      | Back to the list with the commit box |
 | `p` / `P`                | Pull / push                          |
-| `tab`, `shift+tab`       | Switch to the `Files` tab            |
+| `tab`, `shift+tab`       | Next or previous tab                 |
 | `q`, `ctrl+c`            | Quit                                 |
 
 The commit message box (file list only):
@@ -159,6 +171,40 @@ The commit message box (file list only):
 | `alt+enter`             | Start a new line, unless the terminal sends `esc` and `enter` apart |
 | `ctrl+g`                | Suggest a message for what is staged, replacing the draft           |
 | `esc`                   | Cancel, keeping the draft for the next `c`                          |
+
+The Scripts tab — script list:
+
+| Key                      | Action                                   |
+| ------------------------ | ---------------------------------------- |
+| `j` / `k`, `↓` / `↑`     | Move the cursor                          |
+| `home` / `end`           | Jump to the first or last entry          |
+| `pageup` / `pagedown`    | Move one window                          |
+| `ctrl+home` / `ctrl+end` | Jump to the first or last entry          |
+| `enter`                  | Open the args bar for the selected entry |
+| `r`                      | Rescan the scripts and make targets      |
+| `tab`, `shift+tab`       | Next or previous tab                     |
+| `q`, `ctrl+c`            | Quit                                     |
+
+A click on a row selects it and opens its args bar, like `enter`; a click never starts a run.
+
+The args bar:
+
+| Key         | Action                                                                   |
+| ----------- | ------------------------------------------------------------------------ |
+| `enter`     | Run with the arguments as typed; an empty box runs with none             |
+| `tab`       | Complete the last token to the first `NAME=` that matches it, then cycle |
+| `shift+tab` | Cycle backwards through the matching `NAME=` completions                 |
+| `esc`       | Close the bar, keeping what was typed                                    |
+
+The run view:
+
+| Key                      | Action                                              |
+| ------------------------ | --------------------------------------------------- |
+| `j` / `k`, `↓` / `↑`     | Scroll one line                                     |
+| `pageup` / `pagedown`    | Scroll one page                                     |
+| `ctrl+home` / `ctrl+end` | Jump to the top or bottom                           |
+| `esc`                    | Cancel the run, or go back to the list once it ends |
+| `q`, `ctrl+c`            | Stop the run and quit                               |
 
 ## Live updates
 
@@ -183,11 +229,14 @@ The palette is pi's own (`okhsl` values from the dark and light themes), resolve
 - The Files tab lists up to 2000 entries per directory and reads up to 1 MiB or 20,000 lines per file.
 - An image is read up to 10 MiB, in the Files tab and in a diff alike. Inline rendering needs the Kitty graphics protocol; every other terminal gets the one-line `[Image: …]` placeholder.
 - Symlinks are shown as leaves and never expanded, so the tree cannot loop; a symlink that resolves outside the repository is refused on open.
+- The Scripts tab reads 128 bytes of each candidate file to find a shebang and up to 256 KiB of each make file, and lists at most 500 shell scripts and 200 make targets; the header says `truncated` once either cap is reached.
+- The `vars:` row and `tab` completion come from the assignment lines of the make file each target was found in, up to 100 names per file: they are not per target, and a file pulled in with `include` is not read, so a variable defined only there is neither shown nor completed.
+- A run keeps its last 5000 lines and cuts a line at 8192 characters, and only one run is active at a time.
 - One pane, one repository at a time.
 
 ## Out of scope
 
-Hunk and line staging, side-by-side text diff, branch switching, log and graph views, stash, merge and rebase strategies, force push, amend, editing files in the pane, agent integration, a config file, themes, remote or server mode, and Windows.
+Hunk and line staging, side-by-side text diff, branch switching, log and graph views, stash, merge and rebase strategies, force push, amend, editing files in the pane, agent integration, a config file, themes, remote or server mode, and Windows. The Scripts tab runs with no PTY, so interactive or prompting scripts have no terminal and stdin reads nothing, and arguments are remembered for the session rather than across sessions. Editing a script in the pane, filtering the script list, and `package.json` scripts are out of scope too.
 
 ## Development
 

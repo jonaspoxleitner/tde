@@ -21,32 +21,46 @@ import {
   type SyncResult,
 } from './git.ts';
 import { aiConfig, buildPrompt, CANCELLED_MESSAGE, suggestMessage } from './ai.ts';
+import { scriptCommand } from './command.ts';
 import { readDirectory, readFileContent, type TreeEntry } from './files.ts';
 import { readImageDiff } from './image-diff.ts';
 import { formatBytes, MAX_IMAGE_BYTES } from './images.ts';
+import { splitArgs, startRun, type RunHandle, type RunStatus } from './runner.ts';
+import { listScripts, type ScriptEntry } from './scripts.ts';
 import {
   clearStatus,
+  closeArgs,
   createState,
+  getScriptArgs,
+  openArgs,
   openFileInTree,
   refresh,
+  selectScript,
   selectTree,
   setMode,
+  setScriptArgs,
   setStatus,
+  showScriptList,
+  showScriptRun,
   showTree,
   toggleDir,
   type AppState,
+  type StatusTone,
 } from './state.ts';
 import { setAppearance } from './theme.ts';
+import { ArgsBar } from './ui/args-bar.ts';
 import { NOTHING_STAGED_HINT } from './ui/commit.ts';
 import type { PaneContent } from './ui/content.ts';
 import { DiffPane } from './ui/diff.ts';
 import { FilePane } from './ui/file-pane.ts';
 import { Footer } from './ui/footer.ts';
-import { Header, type TreeStats } from './ui/header.ts';
+import { Header, type ScriptStats, type TreeStats } from './ui/header.ts';
 import { createLayout, SPACER_MIN_ROWS } from './ui/layout.ts';
 import { FileList } from './ui/list.ts';
 import { LogPane } from './ui/log.ts';
-import { TAB_BAR_HEIGHT, TabBar, type Tab } from './ui/tabs.ts';
+import { RunPane, runExitText } from './ui/run-view.ts';
+import { ScriptList } from './ui/script-list.ts';
+import { TAB_BAR_HEIGHT, cycleTab, TabBar, type Tab } from './ui/tabs.ts';
 import { TreePane } from './ui/tree.ts';
 import { DEBOUNCE_MS, startWatching, type WatchHandle } from './watch.ts';
 
@@ -59,6 +73,8 @@ const FILE_TRUNCATED_NOTE = '… file truncated';
 const SUGGESTING_STATUS = 'suggesting commit message…';
 const SUGGESTED_STATUS = 'suggested — enter commits, ctrl+- restores your draft';
 const SUGGEST_FAILED = 'could not suggest a commit message';
+const RUN_ACTIVE_HINT = 'a run is already active — esc cancels it';
+const CANCELLING_STATUS = 'cancelling…';
 
 type DirectoryLoad = { entries: TreeEntry[]; truncated: boolean };
 
@@ -168,6 +184,8 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   });
   const directories = new Map<string, DirectoryLoad>();
   const pendingDirs = new Set<string>();
+  const argsBar = new ArgsBar();
+  const runPane = new RunPane();
 
   const treeStats = (): TreeStats => {
     let files = 0;
@@ -184,16 +202,21 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     return { files, truncated };
   };
 
+  const scriptStats: ScriptStats = { scripts: 0, targets: 0, truncated: false };
+
   const header = new Header(state, {
     diffPath: () => diff.currentPath,
     repoName: path.basename(repo.root) || repo.root,
     treeStats,
+    scriptStats: () => scriptStats,
+    scriptRun: () => runPane.summary,
   });
   const headerHeight = header.height;
 
   const ai = aiConfig();
   const footer = new Footer(state, {
     tui,
+    argsBar,
     onSubmit: (message) => void runCommit(message),
     onCancel: () => showList(),
     stagedCount: () => state.staged.size,
@@ -227,6 +250,12 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
 
   const log = new LogPane();
 
+  const scriptList = new ScriptList({
+    visibleRows: paneRows,
+    onMove: (id) => selectScript(state, id),
+    onEditArgs: (entry) => editArgs(entry),
+  });
+
   const tabs = new TabBar({ onSelect: (tab) => switchTab(tab) });
 
   const tree = new TreePane({
@@ -247,11 +276,14 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   let mutedUntil = 0;
   let watcher: WatchHandle | undefined;
   let suggestAbort: AbortController | undefined;
+  let run: RunHandle | undefined;
+  let argsEntry: ScriptEntry | null = null;
 
   const paneOf = (component: Component | null): Component | null => {
     if (component === filePane.view) return filePane;
     if (component === diff.view) return diff;
     if (component === log.view) return log;
+    if (component === runPane.view) return runPane;
 
     return component;
   };
@@ -309,9 +341,42 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     if (state.treeView === 'file' && state.filePath !== null) await filePane.reload();
   };
 
+  let loadingScripts = false;
+
+  const loadScripts = async (): Promise<void> => {
+    if (loadingScripts) return;
+    loadingScripts = true;
+
+    try {
+      const { entries, truncated } = await listScripts(repo.root);
+      const scripts = entries.filter((entry) => entry.kind === 'shell').length;
+
+      scriptList.setEntries(entries);
+      selectScript(state, scriptList.getSelected()?.id ?? null);
+      scriptStats.scripts = scripts;
+      scriptStats.targets = entries.length - scripts;
+      scriptStats.truncated = truncated;
+    } catch (error) {
+      setStatus(state, 'error', errorMessage(error));
+    } finally {
+      loadingScripts = false;
+      tui.requestRender();
+    }
+  };
+
   const focusActivePane = (): void => {
     if (state.mode === 'files') {
       tui.setFocus(state.treeView === 'file' ? filePane : tree);
+      return;
+    }
+
+    if (state.mode === 'scripts') {
+      if (state.argsOpen) {
+        tui.setFocus(argsBar);
+        return;
+      }
+
+      tui.setFocus(state.scriptView === 'run' ? runPane : scriptList);
       return;
     }
 
@@ -328,6 +393,110 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     tui.setFocus(list);
   };
 
+  const runTone = (status: RunStatus): StatusTone => {
+    if (status.cancelled) return 'neutral';
+
+    return status.code === 0 ? 'success' : 'error';
+  };
+
+  const finishScriptRun = (status: RunStatus): void => {
+    run = undefined;
+    runPane.finish(status);
+    setStatus(state, runTone(status), runExitText(status));
+    tui.requestRender();
+  };
+
+  const startScriptRun = (entry: ScriptEntry, argsLine: string): void => {
+    if (runPane.isRunning) {
+      setStatus(state, 'neutral', RUN_ACTIVE_HINT);
+      tui.requestRender();
+      return;
+    }
+
+    let args: string[];
+
+    try {
+      args = splitArgs(argsLine);
+    } catch (error) {
+      setStatus(state, 'error', errorMessage(error));
+      tui.requestRender();
+      return;
+    }
+
+    const { command, args: commandArgs } = scriptCommand(entry, args);
+
+    argsEntry = null;
+    argsBar.close();
+    showScriptRun(state);
+    runPane.start(entry.label);
+    setStatus(state, 'neutral', `running ${entry.label}`);
+    focusActivePane();
+    tui.requestRender();
+
+    run = startRun({
+      command,
+      args: commandArgs,
+      cwd: repo.root,
+      onLine: (line) => {
+        runPane.append(line);
+        tui.requestRender();
+      },
+      onExit: (status) => finishScriptRun(status),
+    });
+  };
+
+  const editArgs = (entry: ScriptEntry): void => {
+    argsEntry = entry;
+    openArgs(state);
+    argsBar.open(entry.label, getScriptArgs(state, entry.id), entry.variables);
+    focusActivePane();
+    tui.requestRender();
+  };
+
+  const closeArgsBar = (): void => {
+    const entry = argsEntry;
+    if (entry !== null) setScriptArgs(state, entry.id, argsBar.value);
+
+    argsEntry = null;
+    closeArgs(state);
+    focusActivePane();
+    tui.requestRender();
+  };
+
+  const submitArgsBar = (value: string): void => {
+    const entry = argsEntry;
+    argsEntry = null;
+    closeArgs(state);
+    focusActivePane();
+
+    if (entry === null) return;
+
+    setScriptArgs(state, entry.id, value);
+    startScriptRun(entry, value);
+  };
+
+  const cancelScriptRun = (): void => {
+    if (run === undefined) return;
+
+    setStatus(state, 'neutral', CANCELLING_STATUS);
+    run.cancel();
+    tui.requestRender();
+  };
+
+  const leaveRun = (): void => {
+    if (runPane.isRunning) {
+      cancelScriptRun();
+      return;
+    }
+
+    showScriptList(state);
+    focusActivePane();
+    tui.requestRender();
+  };
+
+  argsBar.onSubmit = (value) => submitArgsBar(value);
+  argsBar.onEscape = () => closeArgsBar();
+
   const switchTab = (tab: Tab): void => {
     if (state.mode === tab) return;
 
@@ -335,6 +504,8 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     tabs.setActive(tab);
     focusActivePane();
     tui.requestRender();
+
+    if (tab === 'scripts') void loadScripts();
   };
 
   const openFile = (path: string): void => {
@@ -362,6 +533,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       if (options.auto !== true) clearStatus(state);
       if (state.mode === 'git' && state.view === 'diff') await diff.reload();
       if (state.mode === 'files') await reloadTree();
+      if (state.mode === 'scripts') await loadScripts();
     } catch (error) {
       setStatus(state, 'error', errorMessage(error));
     } finally {
@@ -644,6 +816,8 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       list: { pane: list, visible: () => state.mode === 'git' && state.view === 'list' },
       diff: { pane: diff.view, visible: () => state.mode === 'git' && state.view === 'diff' },
       log: { pane: log.view, visible: () => state.mode === 'git' && state.view === 'log' },
+      scriptList: { pane: scriptList, visible: () => state.mode === 'scripts' && state.scriptView === 'list' },
+      scriptRun: { pane: runPane.view, visible: () => state.mode === 'scripts' && state.scriptView === 'run' },
       footer,
     }),
   );
@@ -664,6 +838,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
 
   await new Promise<void>((resolve) => {
     const quit = (): void => {
+      run?.cancel();
       stopWatching();
       suggestAbort?.abort();
       tui.stop({ preserveScreen: true });
@@ -683,10 +858,15 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
 
       const focused = tui.getFocusedComponent();
       const pane = paneOf(focused);
-      if (pane === footer) return undefined;
+      if (pane === footer || pane === argsBar) return undefined;
 
-      if (matchesKey(data, 'tab') || matchesKey(data, 'shift+tab')) {
-        switchTab(state.mode === 'files' ? 'git' : 'files');
+      if (matchesKey(data, 'tab')) {
+        switchTab(cycleTab(state.mode, 1));
+        return { consume: true };
+      }
+
+      if (matchesKey(data, 'shift+tab')) {
+        switchTab(cycleTab(state.mode, -1));
         return { consume: true };
       }
 
@@ -703,6 +883,29 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
 
         if (state.treeView === 'file' && (matchesKey(data, 'escape') || matchesKey(data, 'backspace'))) {
           backToTree();
+          return { consume: true };
+        }
+
+        return undefined;
+      }
+
+      if (state.mode === 'scripts') {
+        if (matchesKey(data, 'q')) {
+          quit();
+          return { consume: true };
+        }
+
+        if (pane === runPane) {
+          if (matchesKey(data, 'escape')) {
+            leaveRun();
+            return { consume: true };
+          }
+
+          return undefined;
+        }
+
+        if (matchesKey(data, 'r')) {
+          void reload();
           return { consume: true };
         }
 

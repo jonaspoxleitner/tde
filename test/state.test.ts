@@ -4,10 +4,17 @@ import test from 'node:test';
 import type { Status, StatusEntry } from '../src/git.ts';
 import {
   applyStatus,
+  closeArgs,
   createState,
+  getScriptArgs,
+  openArgs,
   openFileInTree,
+  selectScript,
   selectTree,
   setMode,
+  setScriptArgs,
+  showScriptList,
+  showScriptRun,
   showTree,
   toggleDir,
   type AppState,
@@ -118,6 +125,64 @@ test('switching tabs restores the view each tab was left in', () => {
   setMode(state, 'files');
   assert.equal(state.treeView, 'file');
   assert.equal(state.filePath, 'src/main.ts');
+});
+
+test('the scripts tab starts on its list with no selection and no arguments', () => {
+  const state = createState();
+
+  assert.equal(state.scriptSelected, null);
+  assert.equal(state.scriptView, 'list');
+  assert.deepEqual([...state.scriptArgs], []);
+});
+
+test('the scripts tab keeps its own selection across tab switches', () => {
+  const state = createState();
+
+  setMode(state, 'scripts');
+  selectScript(state, 'make:Makefile:test');
+  setMode(state, 'git');
+  setMode(state, 'scripts');
+
+  assert.equal(state.scriptSelected, 'make:Makefile:test');
+});
+
+test('remembered arguments are kept per entry across tab switches', () => {
+  const state = createState();
+
+  setScriptArgs(state, 'shell:scripts/build.sh', '--fast');
+  setScriptArgs(state, 'make:Makefile:test', '-v "a b"');
+
+  setMode(state, 'scripts');
+  setMode(state, 'git');
+  setMode(state, 'scripts');
+
+  assert.equal(getScriptArgs(state, 'shell:scripts/build.sh'), '--fast');
+  assert.equal(getScriptArgs(state, 'make:Makefile:test'), '-v "a b"');
+  assert.equal(getScriptArgs(state, 'shell:scripts/other.sh'), '');
+
+  setScriptArgs(state, 'shell:scripts/build.sh', '  ');
+  assert.equal(getScriptArgs(state, 'shell:scripts/build.sh'), '');
+});
+
+test('the args bar and the run view switch the scripts view', () => {
+  const state = createState();
+
+  assert.equal(state.argsOpen, false);
+  assert.equal(state.scriptView, 'list');
+
+  openArgs(state);
+  assert.equal(state.argsOpen, true);
+
+  closeArgs(state);
+  assert.equal(state.argsOpen, false);
+
+  openArgs(state);
+  showScriptRun(state);
+  assert.equal(state.scriptView, 'run');
+  assert.equal(state.argsOpen, false);
+
+  showScriptList(state);
+  assert.equal(state.scriptView, 'list');
 });
 
 test('opening a file selects it and esc returns to the tree with the same path', () => {

@@ -4,6 +4,7 @@ import test from 'node:test';
 import type { StatusEntry } from '../src/git.ts';
 import { applyStatus, createState, type AppState } from '../src/state.ts';
 import { CommitBox } from '../src/ui/commit.ts';
+import { ArgsBar } from '../src/ui/args-bar.ts';
 import { Footer } from '../src/ui/footer.ts';
 import { stripAnsi } from './helpers/render.ts';
 import { stubTui } from './helpers/tui.ts';
@@ -90,6 +91,7 @@ function stateWith(entries: StatusEntry[]): AppState {
 function footerFor(state: AppState, enabled = true): Footer {
   return new Footer(state, {
     tui: stubTui(),
+    argsBar: new ArgsBar(),
     onSubmit: () => {},
     onCancel: () => {},
     stagedCount: () => state.staged.size,

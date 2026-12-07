@@ -4,12 +4,13 @@ import test from 'node:test';
 import { visibleWidth, type TuiMouseEvent } from '@earendil-works/pi-tui';
 
 import { accent, label, selectedRow } from '../src/theme.ts';
-import { TabBar, type Tab } from '../src/ui/tabs.ts';
+import { cycleTab, TabBar, type Tab } from '../src/ui/tabs.ts';
 import { renderLines, stripAnsi } from './helpers/render.ts';
 
 const FILES_X = 2;
 const SEPARATOR_X = 6;
 const GIT_X = 10;
+const SCRIPTS_X = 16;
 
 function click(x: number): TuiMouseEvent {
   return {
@@ -27,17 +28,29 @@ function click(x: number): TuiMouseEvent {
   };
 }
 
-test('renders both tabs and paints the active one', () => {
+test('renders all three tabs and paints the active one', () => {
   const bar = new TabBar();
 
-  assert.deepEqual(renderLines(bar, 80), [' Files | Git']);
+  assert.deepEqual(renderLines(bar, 80), [' Files | Git | Scripts']);
   assert.ok(bar.render(80)[0]?.includes(selectedRow(accent('Files'))));
   assert.ok(bar.render(80)[0]?.includes(label('Git')));
+  assert.ok(bar.render(80)[0]?.includes(label('Scripts')));
 
-  bar.setActive('git');
+  bar.setActive('scripts');
 
   assert.ok(bar.render(80)[0]?.includes(label('Files')));
-  assert.ok(bar.render(80)[0]?.includes(selectedRow(accent('Git'))));
+  assert.ok(bar.render(80)[0]?.includes(label('Git')));
+  assert.ok(bar.render(80)[0]?.includes(selectedRow(accent('Scripts'))));
+});
+
+test('tab cycles Git, Scripts, Files and shift+tab reverses it', () => {
+  assert.equal(cycleTab('git', 1), 'scripts');
+  assert.equal(cycleTab('scripts', 1), 'files');
+  assert.equal(cycleTab('files', 1), 'git');
+
+  assert.equal(cycleTab('files', -1), 'scripts');
+  assert.equal(cycleTab('scripts', -1), 'git');
+  assert.equal(cycleTab('git', -1), 'files');
 });
 
 test('clicking a tab label selects it and clicking the gap does nothing', () => {
@@ -48,8 +61,9 @@ test('clicking a tab label selects it and clicking the gap does nothing', () => 
   assert.equal(bar.handleMouse(click(FILES_X))?.handled, true);
   assert.equal(bar.handleMouse(click(SEPARATOR_X)), undefined);
   assert.equal(bar.handleMouse(click(GIT_X))?.handled, true);
+  assert.equal(bar.handleMouse(click(SCRIPTS_X))?.handled, true);
 
-  assert.deepEqual(selected, ['files', 'git']);
+  assert.deepEqual(selected, ['files', 'git', 'scripts']);
 });
 
 test('non-click mouse events are ignored', () => {

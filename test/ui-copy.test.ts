@@ -7,15 +7,19 @@ import type { StatusEntry } from '../src/git.ts';
 import {
   applyStatus,
   clearStatus,
+  closeArgs,
   createState,
+  openArgs,
   openFileInTree,
   setStatus,
   showTree,
   type AppState,
 } from '../src/state.ts';
 import { error, meta, success } from '../src/theme.ts';
+import { ArgsBar } from '../src/ui/args-bar.ts';
 import { Footer } from '../src/ui/footer.ts';
-import { Header, type TreeStats } from '../src/ui/header.ts';
+import { Header, type ScriptStats, type TreeStats } from '../src/ui/header.ts';
+import type { RunSummary } from '../src/ui/run-view.ts';
 import { FileList } from '../src/ui/list.ts';
 import { renderLines, stripAnsi } from './helpers/render.ts';
 import { stubTui } from './helpers/tui.ts';
@@ -27,7 +31,12 @@ const SUGGEST_HINTS = 'esc cancel · suggesting commit message…';
 const LOG_HINTS = 'esc/q back · j/k scroll · pageup/pagedown page';
 const TREE_HINTS = 'enter open · ←/→ fold · tab git · r refresh · q quit';
 const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab git · q quit';
+const SCRIPTS_HINTS = 'enter args · j/k move · tab files · r rescan · q quit';
+const ARGS_HINTS = 'enter run · esc close';
+const ARGS_HINTS_COMPLETE = 'enter run · tab complete · esc close';
+const RUN_HINTS = 'esc back/cancel · j/k scroll · pageup/pagedown page';
 const NO_TREE_STATS: TreeStats = { files: 0, truncated: false };
+const NO_SCRIPT_STATS: ScriptStats = { scripts: 0, targets: 0, truncated: false };
 const SHIFT_ENTER = '\x1b[13;2u';
 
 function modified(path: string): StatusEntry {
@@ -54,9 +63,10 @@ function stateWith(entries: StatusEntry[]): AppState {
   return state;
 }
 
-function footerFor(state: AppState): Footer {
+function footerFor(state: AppState, argsBar = new ArgsBar()): Footer {
   return new Footer(state, {
     tui: stubTui(),
+    argsBar,
     onSubmit: () => {},
     onCancel: () => {},
     stagedCount: () => state.staged.size,
@@ -74,8 +84,20 @@ function footerLines(state: AppState, width = 120): readonly string[] {
 
 const STATUS_ROW = 3;
 
-function headerFor(state: AppState, diffPath: string | null = null, stats: TreeStats = NO_TREE_STATS): Header {
-  return new Header(state, { diffPath: () => diffPath, repoName: 'tde', treeStats: () => stats });
+function headerFor(
+  state: AppState,
+  diffPath: string | null = null,
+  stats: TreeStats = NO_TREE_STATS,
+  scriptStats: ScriptStats = NO_SCRIPT_STATS,
+  run: RunSummary | null = null,
+): Header {
+  return new Header(state, {
+    diffPath: () => diffPath,
+    repoName: 'tde',
+    treeStats: () => stats,
+    scriptStats: () => scriptStats,
+    scriptRun: () => run,
+  });
 }
 
 function hintLine(state: AppState): string {
@@ -233,7 +255,7 @@ test('the hint line follows the files tree and preview', () => {
 test('hint lines truncate at narrow widths', () => {
   const state = stateWith([modified('a.txt')]);
 
-  for (const mode of ['git', 'files'] as const) {
+  for (const mode of ['git', 'files', 'scripts'] as const) {
     state.mode = mode;
 
     for (const width of [20, 30, 80, 120]) {
@@ -327,6 +349,122 @@ test('the files header titles the open preview with its path', () => {
 
   showTree(state);
   assert.deepEqual(renderLines(headerFor(state), 80), [' tde · 0 files']);
+});
+
+test('the scripts header counts scripts and make targets with a truncation suffix', () => {
+  const state = stateWith([]);
+  state.mode = 'scripts';
+
+  assert.deepEqual(renderLines(headerFor(state), 80), [' tde · 0 scripts · 0 make targets']);
+  assert.deepEqual(
+    renderLines(headerFor(state, null, NO_TREE_STATS, { scripts: 1, targets: 1, truncated: false }), 80),
+    [' tde · 1 script · 1 make target'],
+  );
+  assert.deepEqual(
+    renderLines(headerFor(state, null, NO_TREE_STATS, { scripts: 4, targets: 2, truncated: true }), 80),
+    [' tde · 4 scripts · 2 make targets · truncated'],
+  );
+});
+
+test('the scripts tab names its own keys and never shows the commit box', () => {
+  const state = stateWith([modified('a.txt')]);
+  state.mode = 'scripts';
+
+  assert.equal(hintLine(state), SCRIPTS_HINTS);
+  assert.equal(focusedHintLine(state), SCRIPTS_HINTS);
+  assert.deepEqual(plainFooter(state), ['', ` ${SCRIPTS_HINTS}`]);
+
+  const footer = footerFor(state);
+
+  assert.equal(footer.height, 2);
+  assert.equal(footer.handleMouse(footerClick()), undefined);
+});
+
+test('the args bar opens above the status line and swaps the hints', () => {
+  const state = stateWith([modified('a.txt')]);
+  state.mode = 'scripts';
+
+  const argsBar = new ArgsBar();
+  argsBar.open('scripts/build.sh', '--fast');
+  openArgs(state);
+
+  const footer = footerFor(state, argsBar);
+  const rows = footer.render(120).map(stripAnsi);
+
+  assert.equal(footer.height, 3);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0]?.trimEnd(), ' args: --fast');
+  assert.equal(rows[1], '');
+  assert.equal(rows[2]?.trim(), ARGS_HINTS);
+
+  closeArgs(state);
+
+  assert.equal(footer.height, 2);
+  assert.deepEqual(footer.render(120).map(stripAnsi), ['', ` ${SCRIPTS_HINTS}`]);
+});
+
+test('the args bar with make variables adds a vars row and the completion hint', () => {
+  const state = stateWith([modified('a.txt')]);
+  state.mode = 'scripts';
+
+  const argsBar = new ArgsBar();
+  argsBar.open('make build', 'NAME=', ['NAME', 'SRC']);
+  openArgs(state);
+
+  const footer = footerFor(state, argsBar);
+  const rows = footer.render(120).map(stripAnsi);
+
+  assert.equal(footer.height, 4);
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0]?.trimEnd(), ' args: NAME=');
+  assert.equal(rows[1]?.trimEnd(), ' vars: NAME, SRC');
+  assert.equal(rows[2], '');
+  assert.equal(rows[3]?.trim(), ARGS_HINTS_COMPLETE);
+
+  argsBar.open('scripts/build.sh', '--fast');
+
+  assert.equal(footer.height, 3);
+  assert.equal(stripAnsi(footer.render(120).at(-1) ?? '').trim(), ARGS_HINTS);
+});
+
+test('the args bar stays hidden in the other tabs', () => {
+  const state = stateWith([modified('a.txt')]);
+  const argsBar = new ArgsBar();
+
+  argsBar.open('scripts/build.sh', '');
+  openArgs(state);
+
+  const footer = footerFor(state, argsBar);
+  const rows = footer.render(120).map(stripAnsi);
+
+  assert.equal(footer.height, 5);
+  assert.ok(!rows.some((row) => row.includes('args:')), JSON.stringify(rows));
+  assert.equal(rows.at(-1)?.trim(), LIST_HINTS);
+});
+
+test('the run view names the running entry and the run hints', () => {
+  const state = stateWith([]);
+  state.mode = 'scripts';
+  state.scriptView = 'run';
+
+  assert.equal(hintLine(state), RUN_HINTS);
+  assert.deepEqual(plainFooter(state), ['', ` ${RUN_HINTS}`]);
+  assert.deepEqual(renderLines(headerFor(state), 80), [' tde · 0 scripts · 0 make targets']);
+
+  const running = { label: 'scripts/build.sh', text: 'running…' };
+  assert.deepEqual(renderLines(headerFor(state, null, NO_TREE_STATS, NO_SCRIPT_STATS, running), 80), [
+    ' scripts/build.sh · running…',
+  ]);
+
+  const done = { label: 'scripts/build.sh', text: 'exit 0' };
+  assert.deepEqual(renderLines(headerFor(state, null, NO_TREE_STATS, NO_SCRIPT_STATS, done), 80), [
+    ' scripts/build.sh · exit 0',
+  ]);
+
+  state.scriptView = 'list';
+  assert.deepEqual(renderLines(headerFor(state, null, NO_TREE_STATS, NO_SCRIPT_STATS, done), 80), [
+    ' tde · 0 scripts · 0 make targets',
+  ]);
 });
 
 test('status words appear only at 50 columns or wider and rows truncate with an ellipsis', () => {

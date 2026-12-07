@@ -14,14 +14,22 @@ const LEADING = ' ';
 const SEPARATOR = ' | ';
 const ELLIPSIS = '…';
 
-export type Tab = 'files' | 'git';
+export type Tab = 'files' | 'git' | 'scripts';
 
 type TabLabel = { tab: Tab; text: string };
 
 const LABELS: readonly TabLabel[] = [
   { tab: 'files', text: 'Files' },
   { tab: 'git', text: 'Git' },
+  { tab: 'scripts', text: 'Scripts' },
 ];
+
+export function cycleTab(tab: Tab, step: 1 | -1): Tab {
+  const index = LABELS.findIndex((item) => item.tab === tab);
+  const next = LABELS.at((index + step + LABELS.length) % LABELS.length);
+
+  return next?.tab ?? tab;
+}
 
 type LabelBounds = { tab: Tab; start: number; end: number };
 

@@ -8,6 +8,7 @@ import type { StatusEntry } from '../src/git.ts';
 import { applyStatus, createState, openFileInTree, type AppState } from '../src/state.ts';
 import { DiffPane } from '../src/ui/diff.ts';
 import { FilePane } from '../src/ui/file-pane.ts';
+import { ArgsBar } from '../src/ui/args-bar.ts';
 import { Footer } from '../src/ui/footer.ts';
 import { Header } from '../src/ui/header.ts';
 import { createLayout } from '../src/ui/layout.ts';
@@ -63,6 +64,7 @@ function stateWith(entries: readonly StatusEntry[]): AppState {
 function footerFor(state: AppState): Footer {
   return new Footer(state, {
     tui: stubTui(),
+    argsBar: new ArgsBar(),
     onSubmit: () => {},
     onCancel: () => {},
     stagedCount: () => state.staged.size,
@@ -104,6 +106,8 @@ function frameLines(state: AppState, footer: Footer, visiblePane: Component): st
     diffPath: () => 'x.ts',
     repoName: 'tde',
     treeStats: () => ({ files: 1, truncated: false }),
+    scriptStats: () => ({ scripts: 0, targets: 0, truncated: false }),
+    scriptRun: () => null,
   });
 
   const root = createLayout({
@@ -114,6 +118,8 @@ function frameLines(state: AppState, footer: Footer, visiblePane: Component): st
     list: { pane: BLANK_PANE, visible: () => false },
     diff: { pane: visiblePane, visible: () => state.mode === 'git' && state.view === 'diff' },
     log: { pane: BLANK_PANE, visible: () => false },
+    scriptList: { pane: visiblePane, visible: () => state.mode === 'scripts' && state.scriptView === 'list' },
+    scriptRun: { pane: visiblePane, visible: () => state.mode === 'scripts' && state.scriptView === 'run' },
     footer,
   });
 

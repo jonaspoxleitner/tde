@@ -3,15 +3,20 @@ import { truncateToWidth, visibleWidth, type Component } from '@earendil-works/p
 import { indexHasChanges } from '../git.ts';
 import type { AppState } from '../state.ts';
 import { accent, label, meta, value, warning } from '../theme.ts';
+import type { RunSummary } from './run-view.ts';
 
 export const HEADER_HEIGHT = 1;
 
 export type TreeStats = { files: number; truncated: boolean };
 
+export type ScriptStats = { scripts: number; targets: number; truncated: boolean };
+
 export type HeaderOptions = {
   diffPath: () => string | null;
   repoName: string;
   treeStats: () => TreeStats;
+  scriptStats: () => ScriptStats;
+  scriptRun: () => RunSummary | null;
 };
 
 export class Header implements Component {
@@ -29,6 +34,7 @@ export class Header implements Component {
 
   render(width: number): readonly string[] {
     if (this.state.mode === 'files') return [truncateToWidth(this.filesLine(), width, '…')];
+    if (this.state.mode === 'scripts') return [truncateToWidth(this.scriptsLine(), width, '…')];
 
     const line = this.state.view === 'diff' ? this.diffLine() : this.listLine(width);
     return [truncateToWidth(line, width, '…')];
@@ -49,6 +55,20 @@ export class Header implements Component {
     if (path === null) return ` ${value('file')}`;
 
     return ` ${value(path)}`;
+  }
+
+  private scriptsLine(): string {
+    const run = this.options.scriptRun();
+    if (run !== null && this.state.scriptView === 'run') {
+      return ` ${value(run.label)} ${meta('·')} ${label(run.text)}`;
+    }
+
+    const { scripts, targets, truncated } = this.options.scriptStats();
+    const shell = `${accent(String(scripts))} ${label(scripts === 1 ? 'script' : 'scripts')}`;
+    const make = `${accent(String(targets))} ${label(targets === 1 ? 'make target' : 'make targets')}`;
+    const capped = truncated ? ` ${meta('·')} ${label('truncated')}` : '';
+
+    return ` ${value(this.options.repoName)} ${meta('·')} ${shell} ${meta('·')} ${make}${capped}`;
   }
 
   private listLine(width: number): string {

@@ -5,6 +5,7 @@ import { visibleWidth, type TuiMouseEvent } from '@earendil-works/pi-tui';
 
 import type { StatusEntry } from '../src/git.ts';
 import { applyStatus, createState, type AppState } from '../src/state.ts';
+import { ArgsBar } from '../src/ui/args-bar.ts';
 import { Footer } from '../src/ui/footer.ts';
 import { Header } from '../src/ui/header.ts';
 import { FileList } from '../src/ui/list.ts';
@@ -82,6 +83,7 @@ function assertCursorVisible(list: FileList): void {
 function footerFor(state: AppState): Footer {
   return new Footer(state, {
     tui: stubTui(),
+    argsBar: new ArgsBar(),
     onSubmit: () => {},
     onCancel: () => {},
     stagedCount: () => state.staged.size,
@@ -98,6 +100,8 @@ function headerFor(state: AppState): Header {
     diffPath: () => null,
     repoName: 'repo',
     treeStats: () => ({ files: 0, truncated: false }),
+    scriptStats: () => ({ scripts: 0, targets: 0, truncated: false }),
+    scriptRun: () => null,
   });
 }
 

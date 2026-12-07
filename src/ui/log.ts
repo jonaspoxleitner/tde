@@ -6,13 +6,29 @@ const ELLIPSIS = '…';
 const EMPTY_LABEL = 'no output';
 
 export class LogDoc implements Component {
-  private lines: readonly string[] = [];
+  private lines: string[] = [];
+
+  get lineCount(): number {
+    return this.lines.length;
+  }
 
   setText(text: string): void {
     const lines = text.split('\n');
     if (lines[lines.length - 1] === '') lines.pop();
 
     this.lines = lines;
+  }
+
+  clear(): void {
+    this.lines = [];
+  }
+
+  append(line: string): void {
+    this.lines.push(line);
+  }
+
+  trimHead(count: number): void {
+    if (count > 0) this.lines.splice(0, count);
   }
 
   invalidate(): void {}
@@ -24,19 +40,40 @@ export class LogDoc implements Component {
   }
 }
 
+export type LogPaneOptions = {
+  follow?: 'none' | 'end';
+};
+
 export class LogPane implements Component {
   readonly capturesViewportInput = true;
   readonly view: ScrollView;
 
   private readonly document = new LogDoc();
 
-  constructor() {
-    this.view = new ScrollView(this, { scrollbar: 'auto', follow: 'none' });
+  constructor(options: LogPaneOptions = {}) {
+    this.view = new ScrollView(this, { scrollbar: 'auto', follow: options.follow ?? 'none' });
+  }
+
+  get lineCount(): number {
+    return this.document.lineCount;
   }
 
   open(text: string): void {
     this.document.setText(text);
     this.view.scrollToStart();
+  }
+
+  clear(): void {
+    this.document.clear();
+    this.view.scrollToStart();
+  }
+
+  append(line: string): void {
+    this.document.append(line);
+  }
+
+  trimHead(count: number): void {
+    this.document.trimHead(count);
   }
 
   invalidate(): void {}

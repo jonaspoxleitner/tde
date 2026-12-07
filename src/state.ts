@@ -2,7 +2,9 @@ import { indexHasChanges, readStatus, type Status, type StatusEntry } from './gi
 
 export type View = 'list' | 'diff' | 'log';
 
-export type Mode = 'git' | 'files';
+export type Mode = 'git' | 'files' | 'scripts';
+
+export type ScriptView = 'list' | 'run';
 
 export type TreeView = 'tree' | 'file';
 
@@ -23,6 +25,10 @@ export type AppState = {
   treeSelected: string | null;
   treeView: TreeView;
   filePath: string | null;
+  scriptSelected: string | null;
+  scriptView: ScriptView;
+  scriptArgs: Map<string, string>;
+  argsOpen: boolean;
   suggesting: boolean;
   statusLine: string;
   statusTone: StatusTone;
@@ -44,6 +50,10 @@ export function createState(): AppState {
     treeSelected: null,
     treeView: 'tree',
     filePath: null,
+    scriptSelected: null,
+    scriptView: 'list',
+    scriptArgs: new Map(),
+    argsOpen: false,
     suggesting: false,
     statusLine: '',
     statusTone: 'neutral',
@@ -56,6 +66,41 @@ export function setMode(state: AppState, mode: Mode): void {
 
 export function selectTree(state: AppState, path: string | null): void {
   state.treeSelected = path;
+}
+
+export function selectScript(state: AppState, id: string | null): void {
+  state.scriptSelected = id;
+}
+
+export function getScriptArgs(state: AppState, id: string): string {
+  return state.scriptArgs.get(id) ?? '';
+}
+
+export function setScriptArgs(state: AppState, id: string, value: string): void {
+  if (value.trim() === '') {
+    state.scriptArgs.delete(id);
+    return;
+  }
+
+  state.scriptArgs.set(id, value);
+}
+
+export function openArgs(state: AppState): void {
+  state.argsOpen = true;
+}
+
+export function closeArgs(state: AppState): void {
+  state.argsOpen = false;
+}
+
+export function showScriptRun(state: AppState): void {
+  state.scriptView = 'run';
+  state.argsOpen = false;
+}
+
+export function showScriptList(state: AppState): void {
+  state.scriptView = 'list';
+  state.argsOpen = false;
 }
 
 export function toggleDir(state: AppState, path: string, expanded: boolean): void {
