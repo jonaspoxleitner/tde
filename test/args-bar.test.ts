@@ -32,6 +32,24 @@ test('the args bar renders one row while open and nothing while closed', () => {
   );
 });
 
+test('a custom prompt labels a second bar', () => {
+  const bar = new ArgsBar({ prompt: 'branch: ' });
+
+  bar.open('', 'feat/x');
+
+  assert.deepEqual(
+    renderLines(bar, 40).map((line) => line.trimEnd()),
+    [' branch: feat/x'],
+  );
+
+  bar.open('', '');
+
+  assert.deepEqual(
+    renderLines(bar, 40).map((line) => line.trimEnd()),
+    [' branch:'],
+  );
+});
+
 test('opening prefills the remembered arguments after the prompt', () => {
   const bar = new ArgsBar();
   bar.open('scripts/build.sh', '--fast  two');

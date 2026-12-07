@@ -4,13 +4,17 @@ import test from 'node:test';
 import type { Status, StatusEntry } from '../src/git.ts';
 import {
   applyStatus,
+  applyWorktrees,
   closeArgs,
+  closeCreate,
   createState,
   getScriptArgs,
   openArgs,
+  openCreate,
   openFileInTree,
   selectScript,
   selectTree,
+  selectWorktree,
   setMode,
   setScriptArgs,
   showScriptList,
@@ -19,6 +23,7 @@ import {
   toggleDir,
   type AppState,
 } from '../src/state.ts';
+import type { Worktree } from '../src/worktrees.ts';
 
 function changed(path: string): StatusEntry {
   return { path, index: 'M', worktree: '.', untracked: false };
@@ -50,6 +55,10 @@ function stateWith(entries: StatusEntry[], selected: number): AppState {
   applyStatus(state, status(entries));
   state.selected = selected;
   return state;
+}
+
+function worktree(path: string, branch: string | null, extra: Partial<Worktree> = {}): Worktree {
+  return { path, head: '1111111', branch, main: false, locked: null, prunable: null, bare: false, ...extra };
 }
 
 test('refresh copies branch, ahead, behind and staged state', () => {
@@ -216,4 +225,70 @@ test('expanding a directory records it and collapsing drops its descendants', ()
 
   toggleDir(state, 'docs', false);
   assert.deepEqual([...state.treeExpanded], []);
+});
+
+test('the pane starts outside a linked worktree with an empty worktree list', () => {
+  const state = createState();
+
+  assert.equal(state.inWorktree, false);
+  assert.deepEqual(state.worktrees, []);
+  assert.equal(state.worktreeSelected, 0);
+
+  assert.equal(createState({ inWorktree: true }).inWorktree, true);
+});
+
+test('applyWorktrees keeps the selected checkout when it survives and clamps otherwise', () => {
+  const state = createState();
+  const main = worktree('/repo', 'main', { main: true });
+  const feat = worktree('/repo-worktrees/feat/x', 'feat/x');
+
+  applyWorktrees(state, [main, feat]);
+  assert.equal(state.worktrees.length, 2);
+  assert.equal(state.worktreeSelected, 0);
+
+  selectWorktree(state, 1);
+  applyWorktrees(state, [feat]);
+
+  assert.equal(state.worktreeSelected, 0);
+  assert.equal(state.worktrees[state.worktreeSelected]?.path, '/repo-worktrees/feat/x');
+});
+
+test('applyWorktrees clamps a stale index to the new list and resets on an empty one', () => {
+  const state = createState();
+
+  applyWorktrees(state, [worktree('/repo', 'main'), worktree('/a', 'a'), worktree('/b', 'b')]);
+  selectWorktree(state, 2);
+
+  applyWorktrees(state, [worktree('/repo', 'main')]);
+  assert.equal(state.worktreeSelected, 0);
+
+  applyWorktrees(state, []);
+  assert.equal(state.worktreeSelected, 0);
+});
+
+test('selectWorktree ignores an empty list and clamps both ends', () => {
+  const state = createState();
+
+  selectWorktree(state, 3);
+  assert.equal(state.worktreeSelected, 0);
+
+  applyWorktrees(state, [worktree('/repo', 'main'), worktree('/a', 'a')]);
+
+  selectWorktree(state, 9);
+  assert.equal(state.worktreeSelected, 1);
+
+  selectWorktree(state, -4);
+  assert.equal(state.worktreeSelected, 0);
+});
+
+test('the create bar opens and closes on its own flag', () => {
+  const state = createState();
+
+  assert.equal(state.createOpen, false);
+
+  openCreate(state);
+  assert.equal(state.createOpen, true);
+
+  closeCreate(state);
+  assert.equal(state.createOpen, false);
 });

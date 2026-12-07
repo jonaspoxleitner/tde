@@ -17,6 +17,7 @@ export type LayoutPanes = {
   log: LayoutSlot;
   scriptList: LayoutSlot;
   scriptRun: LayoutSlot;
+  worktreeList: LayoutSlot;
   footer: Component;
 };
 
@@ -33,6 +34,7 @@ export function createLayout(panes: LayoutPanes): VStack {
     slot(panes.log),
     slot(panes.scriptList),
     slot(panes.scriptRun),
+    slot(panes.worktreeList),
     {
       component: new Spacer(1),
       basis: 'auto',

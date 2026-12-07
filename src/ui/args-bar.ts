@@ -16,6 +16,10 @@ const LAST_TOKEN = /\S*$/;
 
 type Completion = { matches: string[]; index: number };
 
+export type ArgsBarOptions = {
+  prompt?: string;
+};
+
 function lastToken(value: string): { start: number; token: string } {
   const token = LAST_TOKEN.exec(value)?.[0] ?? '';
 
@@ -27,12 +31,13 @@ export class ArgsBar implements Component, Focusable {
   onSubmit?: (value: string) => void;
   onEscape?: (value: string) => void;
 
-  private readonly input = new Input({ prompt: ARGS_PROMPT });
+  private readonly input: Input;
   private currentLabel: string | null = null;
   private variables: string[] = [];
   private completion: Completion | null = null;
 
-  constructor() {
+  constructor(options: ArgsBarOptions = {}) {
+    this.input = new Input({ prompt: options.prompt ?? ARGS_PROMPT });
     this.input.onSubmit = (value) => {
       this.close();
       this.onSubmit?.(value);

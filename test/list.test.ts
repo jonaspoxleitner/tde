@@ -84,6 +84,7 @@ function footerFor(state: AppState): Footer {
   return new Footer(state, {
     tui: stubTui(),
     argsBar: new ArgsBar(),
+    createBar: new ArgsBar(),
     onSubmit: () => {},
     onCancel: () => {},
     stagedCount: () => state.staged.size,

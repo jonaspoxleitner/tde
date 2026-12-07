@@ -8,8 +8,10 @@ import {
   applyStatus,
   clearStatus,
   closeArgs,
+  closeCreate,
   createState,
   openArgs,
+  openCreate,
   openFileInTree,
   setStatus,
   showTree,
@@ -35,6 +37,8 @@ const SCRIPTS_HINTS = 'enter args · j/k move · tab files · r rescan · q quit
 const ARGS_HINTS = 'enter run · esc close';
 const ARGS_HINTS_COMPLETE = 'enter run · tab complete · esc close';
 const RUN_HINTS = 'esc back/cancel · j/k scroll · pageup/pagedown page';
+const WORKTREES_HINTS = 'n new worktree · j/k move · tab files · r refresh · q quit';
+const CREATE_HINTS = 'enter create · esc close';
 const NO_TREE_STATS: TreeStats = { files: 0, truncated: false };
 const NO_SCRIPT_STATS: ScriptStats = { scripts: 0, targets: 0, truncated: false };
 const SHIFT_ENTER = '\x1b[13;2u';
@@ -63,10 +67,11 @@ function stateWith(entries: StatusEntry[]): AppState {
   return state;
 }
 
-function footerFor(state: AppState, argsBar = new ArgsBar()): Footer {
+function footerFor(state: AppState, argsBar = new ArgsBar(), createBar = new ArgsBar()): Footer {
   return new Footer(state, {
     tui: stubTui(),
     argsBar,
+    createBar,
     onSubmit: () => {},
     onCancel: () => {},
     stagedCount: () => state.staged.size,
@@ -255,7 +260,7 @@ test('the hint line follows the files tree and preview', () => {
 test('hint lines truncate at narrow widths', () => {
   const state = stateWith([modified('a.txt')]);
 
-  for (const mode of ['git', 'files', 'scripts'] as const) {
+  for (const mode of ['git', 'files', 'worktrees', 'scripts'] as const) {
     state.mode = mode;
 
     for (const width of [20, 30, 80, 120]) {
@@ -364,6 +369,70 @@ test('the scripts header counts scripts and make targets with a truncation suffi
     renderLines(headerFor(state, null, NO_TREE_STATS, { scripts: 4, targets: 2, truncated: true }), 80),
     [' tde · 4 scripts · 2 make targets · truncated'],
   );
+});
+
+test('the worktrees tab names its own keys and the repo worktree count', () => {
+  const state = stateWith([modified('a.txt')]);
+  state.mode = 'worktrees';
+
+  assert.equal(hintLine(state), WORKTREES_HINTS);
+  assert.equal(focusedHintLine(state), WORKTREES_HINTS);
+  assert.deepEqual(plainFooter(state), ['', ` ${WORKTREES_HINTS}`]);
+  assert.deepEqual(renderLines(headerFor(state), 80), [' tde · 0 worktrees']);
+
+  state.worktrees = [
+    { path: '/repo', head: '1111111', branch: 'main', main: true, locked: null, prunable: null, bare: false },
+  ];
+
+  assert.deepEqual(renderLines(headerFor(state), 80), [' tde · 1 worktree']);
+
+  const footer = footerFor(state);
+
+  assert.equal(footer.height, 2);
+  assert.equal(footer.handleMouse(footerClick()), undefined);
+});
+
+test('the create bar opens above the status line in the worktrees tab', () => {
+  const state = stateWith([modified('a.txt')]);
+  state.mode = 'worktrees';
+
+  const createBar = new ArgsBar({ prompt: 'branch: ' });
+  createBar.open('', 'feat/x');
+  openCreate(state);
+
+  const footer = footerFor(state, new ArgsBar(), createBar);
+  const rows = footer.render(120).map(stripAnsi);
+
+  assert.equal(footer.height, 3);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0]?.trimEnd(), ' branch: feat/x');
+  assert.equal(rows[1], '');
+  assert.equal(rows[2]?.trim(), CREATE_HINTS);
+
+  closeCreate(state);
+
+  assert.equal(footer.height, 2);
+  assert.deepEqual(footer.render(120).map(stripAnsi), ['', ` ${WORKTREES_HINTS}`]);
+});
+
+test('the create bar stays hidden outside the worktrees tab', () => {
+  const state = stateWith([modified('a.txt')]);
+
+  const createBar = new ArgsBar({ prompt: 'branch: ' });
+  createBar.open('', '');
+  openCreate(state);
+
+  const rows = footerFor(state, new ArgsBar(), createBar).render(120).map(stripAnsi);
+
+  assert.ok(!rows.some((row) => row.includes('branch:')), JSON.stringify(rows));
+  assert.equal(rows.at(-1)?.trim(), LIST_HINTS);
+
+  state.mode = 'scripts';
+
+  const scriptFooter = footerFor(state, new ArgsBar(), createBar);
+
+  assert.equal(scriptFooter.height, 2);
+  assert.deepEqual(scriptFooter.render(120).map(stripAnsi), ['', ` ${SCRIPTS_HINTS}`]);
 });
 
 test('the scripts tab names its own keys and never shows the commit box', () => {

@@ -34,6 +34,7 @@ export class Header implements Component {
 
   render(width: number): readonly string[] {
     if (this.state.mode === 'files') return [truncateToWidth(this.filesLine(), width, '…')];
+    if (this.state.mode === 'worktrees') return [truncateToWidth(this.worktreesLine(), width, '…')];
     if (this.state.mode === 'scripts') return [truncateToWidth(this.scriptsLine(), width, '…')];
 
     const line = this.state.view === 'diff' ? this.diffLine() : this.listLine(width);
@@ -55,6 +56,12 @@ export class Header implements Component {
     if (path === null) return ` ${value('file')}`;
 
     return ` ${value(path)}`;
+  }
+
+  private worktreesLine(): string {
+    const count = this.state.worktrees.length;
+
+    return ` ${value(this.options.repoName)} ${meta('·')} ${accent(String(count))} ${label(count === 1 ? 'worktree' : 'worktrees')}`;
   }
 
   private scriptsLine(): string {

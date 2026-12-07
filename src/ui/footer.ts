@@ -21,9 +21,11 @@ const SUGGEST_HINTS = 'esc cancel · suggesting commit message…';
 const LOG_HINTS = 'esc/q back · j/k scroll · pageup/pagedown page';
 const TREE_HINTS = 'enter open · ←/→ fold · tab git · r refresh · q quit';
 const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab git · q quit';
+const WORKTREES_HINTS = 'n new worktree · j/k move · tab files · r refresh · q quit';
 const SCRIPTS_HINTS = 'enter args · j/k move · tab files · r rescan · q quit';
 const ARGS_HINTS = 'enter run · esc close';
 const ARGS_HINTS_COMPLETE = 'enter run · tab complete · esc close';
+const CREATE_HINTS = 'enter create · esc close';
 const RUN_HINTS = 'esc back/cancel · j/k scroll · pageup/pagedown page';
 
 const TONES: Record<StatusTone, Paint> = {
@@ -32,7 +34,7 @@ const TONES: Record<StatusTone, Paint> = {
   error,
 };
 
-export type FooterOptions = CommitBoxOptions & { argsBar: ArgsBar };
+export type FooterOptions = CommitBoxOptions & { argsBar: ArgsBar; createBar: ArgsBar };
 
 export class Footer implements Component, Focusable {
   focused = false;
@@ -53,8 +55,9 @@ export class Footer implements Component, Focusable {
   get height(): number {
     const box = this.boxVisible() ? this.message.height : 0;
     const args = this.argsVisible() ? this.options.argsBar.height : 0;
+    const create = this.createVisible() ? this.options.createBar.height : 0;
 
-    return box + args + BELOW_MESSAGE_ROWS;
+    return box + args + create + BELOW_MESSAGE_ROWS;
   }
 
   clearMessage(): void {
@@ -91,6 +94,7 @@ export class Footer implements Component, Focusable {
     return [
       ...(this.boxVisible() ? this.message.render(width) : []),
       ...(this.argsVisible() ? this.options.argsBar.render(width) : []),
+      ...(this.createVisible() ? this.options.createBar.render(width) : []),
       truncateToWidth(status, width, '…'),
       truncateToWidth(` ${meta(this.hints())}`, width, '…'),
     ];
@@ -104,8 +108,13 @@ export class Footer implements Component, Focusable {
     return this.state.mode === 'scripts' && this.state.argsOpen && this.options.argsBar.isOpen;
   }
 
+  private createVisible(): boolean {
+    return this.state.mode === 'worktrees' && this.state.createOpen && this.options.createBar.isOpen;
+  }
+
   private hints(): string {
     if (this.state.mode === 'files') return this.state.treeView === 'file' ? FILE_HINTS : TREE_HINTS;
+    if (this.state.mode === 'worktrees') return this.createVisible() ? CREATE_HINTS : WORKTREES_HINTS;
     if (this.state.mode === 'scripts') {
       if (this.argsVisible()) return this.options.argsBar.hasVariables ? ARGS_HINTS_COMPLETE : ARGS_HINTS;
 

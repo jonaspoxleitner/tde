@@ -11,6 +11,7 @@ import {
   pull,
   push,
   readDiff,
+  runGitCommand,
   stage,
   stageAll,
   stagedDiff,
@@ -28,15 +29,19 @@ import { formatBytes, MAX_IMAGE_BYTES } from './images.ts';
 import { splitArgs, startRun, type RunHandle, type RunStatus } from './runner.ts';
 import { listScripts, type ScriptEntry } from './scripts.ts';
 import {
+  applyWorktrees,
   clearStatus,
   closeArgs,
+  closeCreate,
   createState,
   getScriptArgs,
   openArgs,
+  openCreate,
   openFileInTree,
   refresh,
   selectScript,
   selectTree,
+  selectWorktree,
   setMode,
   setScriptArgs,
   setStatus,
@@ -60,9 +65,11 @@ import { FileList } from './ui/list.ts';
 import { LogPane } from './ui/log.ts';
 import { RunPane, runExitText } from './ui/run-view.ts';
 import { ScriptList } from './ui/script-list.ts';
-import { TAB_BAR_HEIGHT, cycleTab, TabBar, type Tab } from './ui/tabs.ts';
+import { TAB_BAR_HEIGHT, cycleTab, TabBar, visibleTabs, type Tab } from './ui/tabs.ts';
 import { TreePane } from './ui/tree.ts';
+import { WorktreeList } from './ui/worktree-list.ts';
 import { DEBOUNCE_MS, startWatching, type WatchHandle } from './watch.ts';
+import { addWorktree, copyEnvFiles, inLinkedWorktree, listWorktrees, worktreePath } from './worktrees.ts';
 
 const USAGE = 'usage: tde git [--once] [--no-watch] [-C <path>]';
 const COMMITTED_PREFIX = 'committed ';
@@ -75,6 +82,11 @@ const SUGGESTED_STATUS = 'suggested — enter commits, ctrl+- restores your draf
 const SUGGEST_FAILED = 'could not suggest a commit message';
 const RUN_ACTIVE_HINT = 'a run is already active — esc cancels it';
 const CANCELLING_STATUS = 'cancelling…';
+const BRANCH_PROMPT = 'branch: ';
+const BRANCH_REQUIRED = 'branch name required';
+const WORKTREE_FAILED = 'could not create worktree';
+const WORKTREE_BUSY = 'a worktree operation is already in progress';
+const PREPARING_WORKTREE = 'Preparing worktree';
 
 type DirectoryLoad = { entries: TreeEntry[]; truncated: boolean };
 
@@ -109,6 +121,15 @@ function outputLines(output: string): string[] {
 
 function plural(count: number): string {
   return count === 1 ? 'commit' : 'commits';
+}
+
+// A failed `git worktree add` prints an informational "Preparing worktree (…)" line to stderr before the error.
+function worktreeFailureLine(result: GitResult): string {
+  const lines = outputLines(`${result.stderr}\n${result.stdout}`).filter(
+    (line) => !line.startsWith(PREPARING_WORKTREE),
+  );
+
+  return lines[0] ?? WORKTREE_FAILED;
 }
 
 function parseArgs(argv: readonly string[]): Options {
@@ -185,6 +206,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   const directories = new Map<string, DirectoryLoad>();
   const pendingDirs = new Set<string>();
   const argsBar = new ArgsBar();
+  const branchBar = new ArgsBar({ prompt: BRANCH_PROMPT });
   const runPane = new RunPane();
 
   const treeStats = (): TreeStats => {
@@ -217,6 +239,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   const footer = new Footer(state, {
     tui,
     argsBar,
+    createBar: branchBar,
     onSubmit: (message) => void runCommit(message),
     onCancel: () => showList(),
     stagedCount: () => state.staged.size,
@@ -256,7 +279,14 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     onEditArgs: (entry) => editArgs(entry),
   });
 
+  const worktreeList = new WorktreeList({
+    visibleRows: paneRows,
+    onMove: (index) => selectWorktree(state, index),
+    onNew: () => openCreateBar(),
+  });
+
   const tabs = new TabBar({ onSelect: (tab) => switchTab(tab) });
+  tabs.setVisible(visibleTabs(state.inWorktree));
 
   const tree = new TreePane({
     visibleRows: paneRows,
@@ -364,9 +394,31 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     }
   };
 
+  let loadingWorktrees = false;
+
+  const loadWorktrees = async (): Promise<void> => {
+    if (loadingWorktrees) return;
+    loadingWorktrees = true;
+
+    try {
+      applyWorktrees(state, await listWorktrees(repo.root));
+      worktreeList.setWorktrees(state.worktrees, state.worktreeSelected);
+    } catch (error) {
+      setStatus(state, 'error', errorMessage(error));
+    } finally {
+      loadingWorktrees = false;
+      tui.requestRender();
+    }
+  };
+
   const focusActivePane = (): void => {
     if (state.mode === 'files') {
       tui.setFocus(state.treeView === 'file' ? filePane : tree);
+      return;
+    }
+
+    if (state.mode === 'worktrees') {
+      tui.setFocus(state.createOpen ? branchBar : worktreeList);
       return;
     }
 
@@ -497,8 +549,107 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   argsBar.onSubmit = (value) => submitArgsBar(value);
   argsBar.onEscape = () => closeArgsBar();
 
+  const selectWorktreePath = (pathname: string): void => {
+    const index = state.worktrees.findIndex((worktree) => worktree.path === pathname);
+    if (index === -1) return;
+
+    selectWorktree(state, index);
+    worktreeList.setWorktrees(state.worktrees, state.worktreeSelected);
+  };
+
+  const createWorktree = async (branch: string): Promise<void> => {
+    await withBusy(async () => {
+      let result: GitResult;
+
+      try {
+        const branchRef = await runGitCommand(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]);
+        result = await addWorktree(cwd, branch, { create: branchRef.code !== 0 });
+      } catch (error) {
+        setStatus(state, 'error', errorMessage(error));
+        tui.requestRender();
+        return;
+      }
+
+      if (result.code !== 0) {
+        setStatus(state, 'error', worktreeFailureLine(result));
+        tui.requestRender();
+        return;
+      }
+
+      const target = worktreePath(repo.root, branch);
+      let copied = 0;
+      let copyFailure: string | null = null;
+
+      try {
+        copied = await copyEnvFiles(repo.root, target);
+      } catch (error) {
+        copyFailure = errorMessage(error);
+      }
+
+      await reload();
+      selectWorktreePath(target);
+
+      if (copyFailure !== null) {
+        setStatus(state, 'error', `created ${target} · ${copyFailure}`);
+        tui.requestRender();
+        return;
+      }
+
+      setStatus(
+        state,
+        'success',
+        copied === 0 ? `created ${target}` : `created ${target} · ${copied} .env files copied`,
+      );
+      tui.requestRender();
+    });
+  };
+
+  const closeCreateBar = (): void => {
+    closeCreate(state);
+    branchBar.close();
+    focusActivePane();
+    tui.requestRender();
+  };
+
+  const openCreateBar = (): void => {
+    if (busy > 0) {
+      setStatus(state, 'neutral', WORKTREE_BUSY);
+      tui.requestRender();
+      return;
+    }
+
+    openCreate(state);
+    branchBar.open('', '');
+    focusActivePane();
+    tui.requestRender();
+  };
+
+  const submitCreateBar = (value: string): void => {
+    const branch = value.trim();
+
+    if (branch === '') {
+      branchBar.open('', value);
+      setStatus(state, 'error', BRANCH_REQUIRED);
+      tui.requestRender();
+      return;
+    }
+
+    closeCreate(state);
+    focusActivePane();
+    tui.requestRender();
+    void createWorktree(branch);
+  };
+
+  branchBar.onSubmit = (value) => submitCreateBar(value);
+  branchBar.onEscape = () => closeCreateBar();
+
   const switchTab = (tab: Tab): void => {
     if (state.mode === tab) return;
+
+    if (state.createOpen) {
+      closeCreate(state);
+      branchBar.close();
+    }
 
     setMode(state, tab);
     tabs.setActive(tab);
@@ -506,6 +657,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     tui.requestRender();
 
     if (tab === 'scripts') void loadScripts();
+    if (tab === 'worktrees') void loadWorktrees();
   };
 
   const openFile = (path: string): void => {
@@ -534,6 +686,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       if (state.mode === 'git' && state.view === 'diff') await diff.reload();
       if (state.mode === 'files') await reloadTree();
       if (state.mode === 'scripts') await loadScripts();
+      if (state.mode === 'worktrees') await loadWorktrees();
     } catch (error) {
       setStatus(state, 'error', errorMessage(error));
     } finally {
@@ -818,6 +971,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       log: { pane: log.view, visible: () => state.mode === 'git' && state.view === 'log' },
       scriptList: { pane: scriptList, visible: () => state.mode === 'scripts' && state.scriptView === 'list' },
       scriptRun: { pane: runPane.view, visible: () => state.mode === 'scripts' && state.scriptView === 'run' },
+      worktreeList: { pane: worktreeList, visible: () => state.mode === 'worktrees' },
       footer,
     }),
   );
@@ -858,15 +1012,15 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
 
       const focused = tui.getFocusedComponent();
       const pane = paneOf(focused);
-      if (pane === footer || pane === argsBar) return undefined;
+      if (pane === footer || pane === argsBar || pane === branchBar) return undefined;
 
       if (matchesKey(data, 'tab')) {
-        switchTab(cycleTab(state.mode, 1));
+        switchTab(cycleTab(state.mode, 1, visibleTabs(state.inWorktree)));
         return { consume: true };
       }
 
       if (matchesKey(data, 'shift+tab')) {
-        switchTab(cycleTab(state.mode, -1));
+        switchTab(cycleTab(state.mode, -1, visibleTabs(state.inWorktree)));
         return { consume: true };
       }
 
@@ -883,6 +1037,20 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
 
         if (state.treeView === 'file' && (matchesKey(data, 'escape') || matchesKey(data, 'backspace'))) {
           backToTree();
+          return { consume: true };
+        }
+
+        return undefined;
+      }
+
+      if (state.mode === 'worktrees') {
+        if (matchesKey(data, 'q')) {
+          quit();
+          return { consume: true };
+        }
+
+        if (matchesKey(data, 'r')) {
+          void reload();
           return { consume: true };
         }
 
@@ -995,7 +1163,7 @@ async function main(argv: readonly string[]): Promise<number> {
     throw error;
   }
 
-  const state = createState();
+  const state = createState({ inWorktree: await inLinkedWorktree(options.cwd) });
   let repo: Status;
 
   try {

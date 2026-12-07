@@ -241,6 +241,11 @@ export async function repoRoot(cwd: string): Promise<string> {
   return result.stdout.trim();
 }
 
+export async function runGitCommand(cwd: string, args: string[]): Promise<GitResult> {
+  const root = await repoRoot(cwd);
+  return asResult(await runGit(root, args));
+}
+
 export async function readStatus(cwd: string): Promise<Status> {
   const root = await repoRoot(cwd);
   const result = await runGit(root, [

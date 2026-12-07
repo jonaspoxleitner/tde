@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 export type Fixture = {
   dir: string;
@@ -57,6 +57,13 @@ export async function makeRepo(): Promise<Fixture> {
   await writeFile(join(dir, 'untracked.txt'), 'new\n');
 
   return fixture;
+}
+
+export async function addLinkedWorktree(dir: string, branch: string): Promise<string> {
+  const target = join(dirname(dir), `${basename(dir)}-worktrees`, branch);
+  await mkdir(dirname(target), { recursive: true });
+  await git(dir, ['worktree', 'add', '-q', '-b', branch, target]);
+  return target;
 }
 
 export type RemoteFixture = Fixture & {

@@ -1,6 +1,6 @@
 # tde
 
-A terminal development environment. `tde` opens a single pane with three tabs: `Files`, a browser for the working tree that opens any file as a read-only view, `Git`, a review-first view of what changed that stages whole files, shows a file's diff, and commits a message with a subject and a body, and `Scripts`, which runs the repository's shell scripts and make targets and streams their output. The pane opens on `Files`, `tab` cycles through the tabs, and each tab keeps its own place. It runs as an ordinary terminal program — inside a Rex split, `tmux`, or any PTY — and leaves the alternate screen exactly as it found it.
+A terminal development environment. `tde` opens a single pane with four tabs: `Files`, a browser for the working tree that opens any file as a read-only view, `Git`, a review-first view of what changed that stages whole files, shows a file's diff, and commits a message with a subject and a body, `Worktrees`, which lists the repository's checkouts and creates a new one from a branch name, and `Scripts`, which runs the repository's shell scripts and make targets and streams their output. The pane opens on `Files`, `tab` cycles through the tabs, and each tab keeps its own place. It runs as an ordinary terminal program — inside a Rex split, `tmux`, or any PTY — and leaves the alternate screen exactly as it found it.
 
 - **Browse without leaving the terminal**: a lazily expanded tree of the repository, with the same gutter, tab expansion and wrapping the diff view uses.
 - **Review before committing**: see every change, stage whole files, read a diff, write a subject and a body, commit.
@@ -68,6 +68,16 @@ The staged diff goes to whatever provider `pi` is configured with, and `pi` runs
 | `TDE_AI_ARGS`       | empty   | Extra arguments, whitespace-split, appended to `--print --no-session --no-tools` |
 | `TDE_AI_TIMEOUT_MS` | `90000` | How long a suggestion may take before it is abandoned                            |
 
+## The Worktrees tab
+
+The list shows every checkout `git worktree list --porcelain` reports: the main checkout first, labeled `main`, then each linked worktree with its branch, its 7-character short `HEAD`, and its path. A detached `HEAD` shows `detached` where a branch would be, and a row also carries `locked`, `prunable` or `bare` when git reports them, so a checkout whose directory was deleted is visible before `git worktree prune` runs. The branch column is padded to the widest entry and capped at 24 columns, a long path is truncated at the end, and every row fits the pane. A repository with nothing to list renders `no worktrees found · press r to refresh`, and the header counts the checkouts as `N worktrees` — `1 worktree` when there is one.
+
+`n` opens a one-row `branch: ` bar, `enter` creates the checkout, and `esc` closes the bar and leaves the list focused with nothing created. A branch that does not exist yet is created off `HEAD` with `git worktree add -b <branch> <path>`, while an existing branch is checked out as it is. A branch that is already checked out elsewhere is refused by git, so the list is left alone and git's first line lands on the status line in the error tone. An empty or whitespace-only submission creates nothing, keeps the bar open with what was typed, and reads `branch name required`.
+
+The path follows the `wt` zsh function's convention: `feat/x` created from `/src/tde` lands in `/src/tde-worktrees/feat/x`, and the intermediate directory is created first. Nothing else runs in the new checkout — no editor opens and no command starts — but every `.env*` file from the source tree is copied there with its relative path kept, so `sub/.env.local` lands at the same path under the new root. The walk skips `.git`, `node_modules/`, and any `*-worktrees` directory, so a nested checkout is never copied into itself. On success the list reloads, the new row is selected, and the status line reads `created <path>`, followed by `· N .env files copied` when files were copied.
+
+Entering the tab, `r`, and an auto-refresh while the tab is active all re-run `git worktree list`, and a create reloads it as well; a reload keeps the selected checkout when it still exists. The tab is not shown when `tde` runs inside a linked worktree: the tab row reads ` Files | Git | Scripts`, `tab` and `shift+tab` step straight between `Git` and `Scripts`, and there is no label to click.
+
 ## The Scripts tab
 
 The list holds the repository's runnable entries. A file is a shell script when its first two bytes are `#!` and its shebang names `bash`, `sh`, `zsh`, `dash` or `ksh`, directly or through `/usr/bin/env`; a target comes from `Makefile`, `makefile`, `GNUmakefile` or any `*.mk` file. Discovery goes through `git ls-files -z --cached --others --exclude-standard`, so `.gitignore` is honored for untracked files and a script under `node_modules/` or `dist/` normally never appears. Shell scripts are listed under `shell scripts (N)` sorted by path, then make targets under `make targets (N)`, sorted by file and target and labeled with the make file each one comes from. The header counts both kinds and appends `truncated` when a cap cut the list. Entering the tab scans the repository; `r` rescans, and so does a watcher event while the tab is active, and a rescan keeps the selected entry when it still exists. A repository with no entry renders `no scripts found · press r to rescan`.
@@ -94,11 +104,11 @@ It exits 0 after printing. Outside a repository it writes one error line to stde
 
 ## Keys
 
-The pane opens on the `Files` tab. `tab` moves `Files` → `Git` → `Scripts` and wraps, `shift+tab` reverses, and both work from any tab's panes. Switching back restores the view that tab was left in: the `Git` tab keeps its file list, diff, and log, and the `Scripts` tab keeps its list, its selection, and the arguments typed so far. Clicking a tab label works too. `ctrl+shift+f` searches what the pane is showing (`enter` next match, `esc` closes), and `q` or `ctrl+c` quits from any tab.
+The pane opens on the `Files` tab. `tab` moves `Files` → `Git` → `Worktrees` → `Scripts` and wraps, `shift+tab` reverses, and both work from any tab's panes; inside a linked worktree the `Worktrees` tab does not exist, so the two step straight between `Git` and `Scripts` in both directions. Switching back restores the view that tab was left in: the `Git` tab keeps its file list, diff, and log, and the `Scripts` tab keeps its list, its selection, and the arguments typed so far. Clicking a tab label works too, and a label that is not shown cannot be clicked. `ctrl+shift+f` searches what the pane is showing (`enter` next match, `esc` closes), and `q` or `ctrl+c` quits from any tab.
 
-The last row of the pane is a hint row, and each view names its own keys there: `space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit` in the list, `esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit` in a diff, `esc/q back · j/k scroll · pageup/pagedown page` in the log, `enter open · ←/→ fold · tab git · r refresh · q quit` in the tree, `esc back · j/k scroll · pageup/pagedown page · tab git · q quit` in a preview, `enter args · j/k move · tab files · r rescan · q quit` in the script list, `enter run · esc close` in the args bar — `enter run · tab complete · esc close` while the open entry has make variables — and `esc back/cancel · j/k scroll · pageup/pagedown page` in the run view. The hint row follows the view rather than the focus, so `enter commit · shift+enter newline · esc cancel · ctrl+g suggest` appears only while the commit box is focused in the list, `esc cancel · suggesting commit message…` while a suggestion runs, and a printable key in a diff, the log, or the `Files` tab never opens the box.
+The last row of the pane is a hint row, and each view names its own keys there: `space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit` in the list, `esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit` in a diff, `esc/q back · j/k scroll · pageup/pagedown page` in the log, `enter open · ←/→ fold · tab git · r refresh · q quit` in the tree, `esc back · j/k scroll · pageup/pagedown page · tab git · q quit` in a preview, `enter args · j/k move · tab files · r rescan · q quit` in the script list, `enter run · esc close` in the args bar — `enter run · tab complete · esc close` while the open entry has make variables — `esc back/cancel · j/k scroll · pageup/pagedown page` in the run view, and `n new worktree · j/k move · tab files · r refresh · q quit` in the worktree list — `enter create · esc close` in its branch bar. The hint row follows the view rather than the focus, so `enter commit · shift+enter newline · esc cancel · ctrl+g suggest` appears only while the commit box is focused in the list, `esc cancel · suggesting commit message…` while a suggestion runs, and a printable key in a diff, the log, or the `Files` tab never opens the box.
 
-The status line sits directly above the hint row with no blank row between them, in the list the commit box sits directly above the status line, and in the script list the args bar does. A document longer than the pane scrolls inside it: the tab bar, the header, the status line and the hint row keep their rows, so a 300-line preview or diff never clips the hint row or the pane's own last row.
+The status line sits directly above the hint row with no blank row between them, in the list the commit box sits directly above the status line, in the script list the args bar does, and in the worktree list the branch bar does. A document longer than the pane scrolls inside it: the tab bar, the header, the status line and the hint row keep their rows, so a 300-line preview or diff never clips the hint row or the pane's own last row.
 
 The Files tree:
 
@@ -172,6 +182,28 @@ The commit message box (file list only):
 | `ctrl+g`                | Suggest a message for what is staged, replacing the draft           |
 | `esc`                   | Cancel, keeping the draft for the next `c`                          |
 
+The Worktrees tab — worktree list:
+
+| Key                      | Action                               |
+| ------------------------ | ------------------------------------ |
+| `j` / `k`, `↓` / `↑`     | Move the cursor                      |
+| `home` / `end`           | Jump to the first or last checkout   |
+| `pageup` / `pagedown`    | Move one window                      |
+| `ctrl+home` / `ctrl+end` | Jump to the first or last checkout   |
+| `n`                      | Create a worktree from a branch name |
+| `r`                      | Re-run `git worktree list`           |
+| `tab`, `shift+tab`       | Next or previous tab                 |
+| `q`, `ctrl+c`            | Quit                                 |
+
+A click on a row selects it.
+
+The branch bar:
+
+| Key     | Action                                                    |
+| ------- | --------------------------------------------------------- |
+| `enter` | Create the worktree for the typed branch name             |
+| `esc`   | Close the bar, keeping nothing; the next `n` starts empty |
+
 The Scripts tab — script list:
 
 | Key                      | Action                                   |
@@ -229,6 +261,7 @@ The palette is pi's own (`okhsl` values from the dark and light themes), resolve
 - The Files tab lists up to 2000 entries per directory and reads up to 1 MiB or 20,000 lines per file.
 - An image is read up to 10 MiB, in the Files tab and in a diff alike. Inline rendering needs the Kitty graphics protocol; every other terminal gets the one-line `[Image: …]` placeholder.
 - Symlinks are shown as leaves and never expanded, so the tree cannot loop; a symlink that resolves outside the repository is refused on open.
+- The Worktrees tab reloads on entry, on `r`, and after a create, but the watcher does not track `.git/worktrees`, so a checkout added or removed outside the pane lands on the next `r`.
 - The Scripts tab reads 128 bytes of each candidate file to find a shebang and up to 256 KiB of each make file, and lists at most 500 shell scripts and 200 make targets; the header says `truncated` once either cap is reached.
 - The `vars:` row and `tab` completion come from the assignment lines of the make file each target was found in, up to 100 names per file: they are not per target, and a file pulled in with `include` is not read, so a variable defined only there is neither shown nor completed.
 - A run keeps its last 5000 lines and cuts a line at 8192 characters, and only one run is active at a time.
@@ -236,7 +269,7 @@ The palette is pi's own (`okhsl` values from the dark and light themes), resolve
 
 ## Out of scope
 
-Hunk and line staging, side-by-side text diff, branch switching, log and graph views, stash, merge and rebase strategies, force push, amend, editing files in the pane, agent integration, a config file, themes, remote or server mode, and Windows. The Scripts tab runs with no PTY, so interactive or prompting scripts have no terminal and stdin reads nothing, and arguments are remembered for the session rather than across sessions. Editing a script in the pane, filtering the script list, and `package.json` scripts are out of scope too.
+Hunk and line staging, side-by-side text diff, branch switching, log and graph views, stash, merge and rebase strategies, force push, amend, editing files in the pane, agent integration, a config file, themes, remote or server mode, and Windows. The Scripts tab runs with no PTY, so interactive or prompting scripts have no terminal and stdin reads nothing, and arguments are remembered for the session rather than across sessions. Editing a script in the pane, filtering the script list, and `package.json` scripts are out of scope too. So are removing a worktree, switching the pane to another checkout, and running `pub get` in a new one: `pub get` is Flutter-only and a streamed command belongs to the `Scripts` tab.
 
 ## Development
 

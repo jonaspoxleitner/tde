@@ -1,8 +1,9 @@
 import { indexHasChanges, readStatus, type Status, type StatusEntry } from './git.ts';
+import type { Worktree } from './worktrees.ts';
 
 export type View = 'list' | 'diff' | 'log';
 
-export type Mode = 'git' | 'files' | 'scripts';
+export type Mode = 'git' | 'files' | 'worktrees' | 'scripts';
 
 export type ScriptView = 'list' | 'run';
 
@@ -29,12 +30,16 @@ export type AppState = {
   scriptView: ScriptView;
   scriptArgs: Map<string, string>;
   argsOpen: boolean;
+  inWorktree: boolean;
+  worktrees: Worktree[];
+  worktreeSelected: number;
+  createOpen: boolean;
   suggesting: boolean;
   statusLine: string;
   statusTone: StatusTone;
 };
 
-export function createState(): AppState {
+export function createState(options: { inWorktree: boolean } = { inWorktree: false }): AppState {
   return {
     files: [],
     branch: '',
@@ -54,6 +59,10 @@ export function createState(): AppState {
     scriptView: 'list',
     scriptArgs: new Map(),
     argsOpen: false,
+    inWorktree: options.inWorktree,
+    worktrees: [],
+    worktreeSelected: 0,
+    createOpen: false,
     suggesting: false,
     statusLine: '',
     statusTone: 'neutral',
@@ -103,6 +112,20 @@ export function showScriptList(state: AppState): void {
   state.argsOpen = false;
 }
 
+export function selectWorktree(state: AppState, index: number): void {
+  if (state.worktrees.length === 0) return;
+
+  state.worktreeSelected = Math.max(0, Math.min(index, state.worktrees.length - 1));
+}
+
+export function openCreate(state: AppState): void {
+  state.createOpen = true;
+}
+
+export function closeCreate(state: AppState): void {
+  state.createOpen = false;
+}
+
 export function toggleDir(state: AppState, path: string, expanded: boolean): void {
   if (expanded) {
     state.treeExpanded.add(path);
@@ -139,12 +162,12 @@ function orderFiles(entries: readonly StatusEntry[]): StatusEntry[] {
   return [...entries.filter((entry) => !entry.untracked), ...entries.filter((entry) => entry.untracked)];
 }
 
-function selectionAfter(files: readonly StatusEntry[], path: string | undefined, index: number): number {
-  if (files.length === 0) return 0;
+function selectionAfter(items: readonly { path: string }[], path: string | undefined, index: number): number {
+  if (items.length === 0) return 0;
 
-  const found = path === undefined ? -1 : files.findIndex((entry) => entry.path === path);
+  const found = path === undefined ? -1 : items.findIndex((entry) => entry.path === path);
   const candidate = found === -1 ? index : found;
-  return Math.max(0, Math.min(candidate, files.length - 1));
+  return Math.max(0, Math.min(candidate, items.length - 1));
 }
 
 export function applyStatus(state: AppState, status: Status): void {
@@ -165,4 +188,11 @@ export async function refresh(cwd: string, state: AppState): Promise<Status> {
   const status = await readStatus(cwd);
   applyStatus(state, status);
   return status;
+}
+
+export function applyWorktrees(state: AppState, worktrees: Worktree[]): void {
+  const path = state.worktrees[state.worktreeSelected]?.path;
+
+  state.worktrees = worktrees;
+  state.worktreeSelected = selectionAfter(worktrees, path, state.worktreeSelected);
 }

@@ -4,13 +4,14 @@ import test from 'node:test';
 import { visibleWidth, type TuiMouseEvent } from '@earendil-works/pi-tui';
 
 import { accent, label, selectedRow } from '../src/theme.ts';
-import { cycleTab, TabBar, type Tab } from '../src/ui/tabs.ts';
+import { cycleTab, TabBar, visibleTabs, type Tab } from '../src/ui/tabs.ts';
 import { renderLines, stripAnsi } from './helpers/render.ts';
 
 const FILES_X = 2;
 const SEPARATOR_X = 6;
 const GIT_X = 10;
-const SCRIPTS_X = 16;
+const WORKTREES_X = 16;
+const SCRIPTS_X = 28;
 
 function click(x: number): TuiMouseEvent {
   return {
@@ -28,29 +29,52 @@ function click(x: number): TuiMouseEvent {
   };
 }
 
-test('renders all three tabs and paints the active one', () => {
+test('renders all four tabs and paints the active one', () => {
   const bar = new TabBar();
 
-  assert.deepEqual(renderLines(bar, 80), [' Files | Git | Scripts']);
+  assert.deepEqual(renderLines(bar, 80), [' Files | Git | Worktrees | Scripts']);
   assert.ok(bar.render(80)[0]?.includes(selectedRow(accent('Files'))));
   assert.ok(bar.render(80)[0]?.includes(label('Git')));
+  assert.ok(bar.render(80)[0]?.includes(label('Worktrees')));
   assert.ok(bar.render(80)[0]?.includes(label('Scripts')));
 
-  bar.setActive('scripts');
+  bar.setActive('worktrees');
 
   assert.ok(bar.render(80)[0]?.includes(label('Files')));
   assert.ok(bar.render(80)[0]?.includes(label('Git')));
-  assert.ok(bar.render(80)[0]?.includes(selectedRow(accent('Scripts'))));
+  assert.ok(bar.render(80)[0]?.includes(selectedRow(accent('Worktrees'))));
+  assert.ok(bar.render(80)[0]?.includes(label('Scripts')));
 });
 
-test('tab cycles Git, Scripts, Files and shift+tab reverses it', () => {
-  assert.equal(cycleTab('git', 1), 'scripts');
-  assert.equal(cycleTab('scripts', 1), 'files');
-  assert.equal(cycleTab('files', 1), 'git');
+test('tab cycles Files, Git, Worktrees, Scripts and shift+tab reverses it', () => {
+  const all = visibleTabs(false);
 
-  assert.equal(cycleTab('files', -1), 'scripts');
-  assert.equal(cycleTab('scripts', -1), 'git');
-  assert.equal(cycleTab('git', -1), 'files');
+  assert.equal(cycleTab('files', 1, all), 'git');
+  assert.equal(cycleTab('git', 1, all), 'worktrees');
+  assert.equal(cycleTab('worktrees', 1, all), 'scripts');
+  assert.equal(cycleTab('scripts', 1, all), 'files');
+
+  assert.equal(cycleTab('files', -1, all), 'scripts');
+  assert.equal(cycleTab('scripts', -1, all), 'worktrees');
+  assert.equal(cycleTab('worktrees', -1, all), 'git');
+  assert.equal(cycleTab('git', -1, all), 'files');
+});
+
+test('a linked worktree drops the Worktrees label and cycles past it in both directions', () => {
+  const visible = visibleTabs(true);
+  const bar = new TabBar();
+  bar.setVisible(visible);
+
+  assert.deepEqual(visible, ['files', 'git', 'scripts']);
+  assert.deepEqual(renderLines(bar, 80), [' Files | Git | Scripts']);
+
+  assert.equal(cycleTab('files', 1, visible), 'git');
+  assert.equal(cycleTab('git', 1, visible), 'scripts');
+  assert.equal(cycleTab('scripts', 1, visible), 'files');
+
+  assert.equal(cycleTab('files', -1, visible), 'scripts');
+  assert.equal(cycleTab('scripts', -1, visible), 'git');
+  assert.equal(cycleTab('git', -1, visible), 'files');
 });
 
 test('clicking a tab label selects it and clicking the gap does nothing', () => {
@@ -61,9 +85,22 @@ test('clicking a tab label selects it and clicking the gap does nothing', () => 
   assert.equal(bar.handleMouse(click(FILES_X))?.handled, true);
   assert.equal(bar.handleMouse(click(SEPARATOR_X)), undefined);
   assert.equal(bar.handleMouse(click(GIT_X))?.handled, true);
+  assert.equal(bar.handleMouse(click(WORKTREES_X))?.handled, true);
   assert.equal(bar.handleMouse(click(SCRIPTS_X))?.handled, true);
 
-  assert.deepEqual(selected, ['files', 'git', 'scripts']);
+  assert.deepEqual(selected, ['files', 'git', 'worktrees', 'scripts']);
+});
+
+test('a hidden Worktrees label leaves no click target behind', () => {
+  const bar = new TabBar();
+  const selected: Tab[] = [];
+  bar.onSelect = (tab) => selected.push(tab);
+  bar.setVisible(visibleTabs(true));
+
+  assert.equal(bar.handleMouse(click(WORKTREES_X))?.handled, true);
+  assert.equal(bar.handleMouse(click(SEPARATOR_X)), undefined);
+
+  assert.deepEqual(selected, ['scripts']);
 });
 
 test('non-click mouse events are ignored', () => {

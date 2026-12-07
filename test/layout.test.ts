@@ -26,6 +26,7 @@ const PANE_ROWS = SPACER_ROW - HEADER_ROW - 1;
 const FOOTER_ROWS = 2;
 const DIFF_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit';
 const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab git · q quit';
+const WORKTREES_HINTS = 'n new worktree · j/k move · tab files · r refresh · q quit';
 
 const BLANK_PANE: Component = { render: () => [], invalidate: () => {} };
 
@@ -65,6 +66,7 @@ function footerFor(state: AppState): Footer {
   return new Footer(state, {
     tui: stubTui(),
     argsBar: new ArgsBar(),
+    createBar: new ArgsBar(),
     onSubmit: () => {},
     onCancel: () => {},
     stagedCount: () => state.staged.size,
@@ -120,6 +122,7 @@ function frameLines(state: AppState, footer: Footer, visiblePane: Component): st
     log: { pane: BLANK_PANE, visible: () => false },
     scriptList: { pane: visiblePane, visible: () => state.mode === 'scripts' && state.scriptView === 'list' },
     scriptRun: { pane: visiblePane, visible: () => state.mode === 'scripts' && state.scriptView === 'run' },
+    worktreeList: { pane: visiblePane, visible: () => state.mode === 'worktrees' },
     footer,
   });
 
@@ -186,4 +189,21 @@ test('the visible pane absorbs the shrinking and renders its full window', async
 
   assert.equal(PANE_ROWS, 19);
   assert.ok(lines[SPACER_ROW - 1]?.includes(`line ${PANE_ROWS}`), `last pane row: "${lines[SPACER_ROW - 1]}"`);
+});
+
+test('the worktrees tab gives the list slot the full pane and its own hints', () => {
+  const state = createState();
+  state.mode = 'worktrees';
+
+  const pane: Component = {
+    render: () => Array.from({ length: PANE_ROWS + 5 }, (_value, index) => `worktree ${index + 1}`),
+    invalidate: () => {},
+  };
+
+  const lines = frameLines(state, footerFor(state), pane);
+
+  assertChromeSurvives(lines, WORKTREES_HINTS);
+  assert.ok(lines[HEADER_ROW]?.includes('0 worktrees'), `header row: "${lines[HEADER_ROW]}"`);
+  assert.ok(lines[FOOTER_ROWS]?.includes('worktree 1'), `first pane row: "${lines[FOOTER_ROWS]}"`);
+  assert.ok(lines[SPACER_ROW - 1]?.includes(`worktree ${PANE_ROWS}`), `last pane row: "${lines[SPACER_ROW - 1]}"`);
 });
