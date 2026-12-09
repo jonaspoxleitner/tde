@@ -10,6 +10,7 @@ export const MAX_FILE_LINES = 20_000;
 
 const GIT_DIR = '.git';
 const BINARY_SNIFF_BYTES = 8 * 1024;
+const IMAGE_SNIFF_BYTES = 16;
 const OUTSIDE_LABEL = 'outside repository';
 
 export type EntryKind = 'dir' | 'file' | 'symlink';
@@ -155,6 +156,18 @@ async function readAtMost(target: string, relPath: string, limit: number): Promi
     throw fileFailure(relPath, error);
   } finally {
     await handle.close();
+  }
+}
+
+export async function isImageFile(root: string, relPath: string): Promise<boolean> {
+  try {
+    assertRepoPath(relPath);
+    const target = await resolveInside(root, relPath);
+    const { bytes } = await readAtMost(target, relPath, IMAGE_SNIFF_BYTES);
+
+    return imageMime(bytes) !== null;
+  } catch {
+    return false;
   }
 }
 

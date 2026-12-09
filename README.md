@@ -90,6 +90,24 @@ Output streams into a scrollable run view that follows the end, merging what the
 
 A program has no PTY here: stdin reads nothing, so a script that prompts fails fast or has its prompt land in the run view, and a script that wants terminal control has nowhere to get it.
 
+## Opening in Zed
+
+`o` opens what you are looking at in Zed, so a review in the pane leads straight into the editor without a second `cd`. It needs Zed's CLI on `PATH` (`Zed → Install CLI`); when the command is missing the status line reads `zed not found — set TDE_OPEN` and nothing else happens. The key is bound in `Files`, `Git` and `Worktrees`, is unbound in `Scripts`, and does nothing while the commit box, the args bar or the branch bar is focused.
+
+In the `Files` tab `o` opens the selected row: a file at its path, a directory as a project window, and the preview at the line at the top of the viewport, as in `zed src/main.ts:120`, so the editor lands where the pane already is. A wrapped line maps back to the source line it belongs to rather than to the rendered row, and no line is appended when the top row has none — a diff row that exists only on the old side cannot become a target. In the `Git` tab `o` opens the selected change from the list, and the change the diff view is showing, as `zed --diff <before> <after>`; in the `Worktrees` tab it opens the selected checkout as a project.
+
+Zed's `--diff` compares two files rather than a repository pair, so both sides are written to a throwaway `tde-diff-*` directory under the system temp directory and Zed is handed those paths. The sides are the pair the pane's own diff compares: `HEAD` ↔ `index` for a staged change, `index` ↔ `worktree` for an unstaged one, `none` ↔ `worktree` for an untracked file, an unborn `HEAD` or a side that does not exist written as an empty file, and a staged rename read from its original path. The snapshots are read-only copies under `before/` and `after/`: nothing is ever written back to the repository, and the directory is removed when the pane quits, or right away when the launch fails.
+
+Images are not Zed's business — the pane already previews them — so `o` on an image goes to the OS instead: `open` on macOS, `xdg-open` on Linux. A changed image in the `Git` tab opens its worktree copy, a deleted one reports `file is deleted — nothing to open`, and a platform with neither opener reports `no image opener on this platform — set TDE_OPEN_APP` rather than guessing.
+
+The command runs in the repository root with its stderr captured, is never awaited for the window's lifetime, and never prompts. On success the status line reads `opened src/main.ts:120`, `opened src/ui` or `opened src/ui/tree.ts as a diff`, reported when the command exits or, while it is still running, after half a second — so `-w` in `TDE_OPEN_ARGS` does not hold the status line until the tab closes. A nonzero exit puts its first stderr line on the status line, as in `zed exited 1: …`, and `TDE_OPEN=0` removes the feature: `o` does nothing and `o open` leaves the hint rows.
+
+| Variable        | Default               | Meaning                                                     |
+| --------------- | --------------------- | ----------------------------------------------------------- |
+| `TDE_OPEN`      | `zed`                 | The command to open with; `0` removes the feature           |
+| `TDE_OPEN_ARGS` | empty                 | Extra arguments, whitespace-split, placed before the target |
+| `TDE_OPEN_APP`  | `open`, or `xdg-open` | The image opener; `0` disables the image path               |
+
 ## Debug mode
 
 `tde git --once` prints the `Git` tab's status as plain text and never touches terminal modes:
@@ -106,7 +124,7 @@ It exits 0 after printing. Outside a repository it writes one error line to stde
 
 The pane opens on the `Files` tab. `tab` moves `Files` → `Git` → `Worktrees` → `Scripts` and wraps, `shift+tab` reverses, and both work from any tab's panes; inside a linked worktree the `Worktrees` tab does not exist, so the two step straight between `Git` and `Scripts` in both directions. Switching back restores the view that tab was left in: the `Git` tab keeps its file list, diff, and log, and the `Scripts` tab keeps its list, its selection, and the arguments typed so far. Clicking a tab label works too, and a label that is not shown cannot be clicked. `ctrl+shift+f` searches what the pane is showing (`enter` next match, `esc` closes), and `q` or `ctrl+c` quits from any tab.
 
-The last row of the pane is a hint row, and each view names its own keys there: `space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit` in the list, `esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit` in a diff, `esc/q back · j/k scroll · pageup/pagedown page` in the log, `enter open · ←/→ fold · tab git · r refresh · q quit` in the tree, `esc back · j/k scroll · pageup/pagedown page · tab git · q quit` in a preview, `enter args · j/k move · tab files · r rescan · q quit` in the script list, `enter run · esc close` in the args bar — `enter run · tab complete · esc close` while the open entry has make variables — `esc back/cancel · j/k scroll · pageup/pagedown page` in the run view, and `n new worktree · j/k move · tab files · r refresh · q quit` in the worktree list — `enter create · esc close` in its branch bar. The hint row follows the view rather than the focus, so `enter commit · shift+enter newline · esc cancel · ctrl+g suggest` appears only while the commit box is focused in the list, `esc cancel · suggesting commit message…` while a suggestion runs, and a printable key in a diff, the log, or the `Files` tab never opens the box.
+The last row of the pane is a hint row, and each view names its own keys there: `space stage · a all · c commit · enter diff · o open · tab files · p pull · P push · q quit` in the list, `esc back · j/k scroll · pageup/pagedown page · o open · tab files · p pull · P push · q quit` in a diff, `esc/q back · j/k scroll · pageup/pagedown page` in the log, `enter open · o open · ←/→ fold · tab git · r refresh · q quit` in the tree, `esc back · j/k scroll · pageup/pagedown page · o open · tab git · q quit` in a preview, `enter args · j/k move · tab files · r rescan · q quit` in the script list, `enter run · esc close` in the args bar — `enter run · tab complete · esc close` while the open entry has make variables — `esc back/cancel · j/k scroll · pageup/pagedown page` in the run view, and `n new worktree · o open · j/k move · tab files · r refresh · q quit` in the worktree list — `enter create · esc close` in its branch bar. The hint row follows the view rather than the focus, so `enter commit · shift+enter newline · esc cancel · ctrl+g suggest` appears only while the commit box is focused in the list, `esc cancel · suggesting commit message…` while a suggestion runs, and a printable key in a diff, the log, or the `Files` tab never opens the box. `o open` is the one hint that can leave: with the feature off it is dropped from all five rows, and the rest of the row keeps its order.
 
 The status line sits directly above the hint row with no blank row between them, in the list the commit box sits directly above the status line, in the script list the args bar does, and in the worktree list the branch bar does. A document longer than the pane scrolls inside it: the tab bar, the header, the status line and the hint row keep their rows, so a 300-line preview or diff never clips the hint row or the pane's own last row.
 
@@ -121,6 +139,7 @@ The Files tree:
 | `→`, `l`                 | Expand a directory                         |
 | `←`, `h`                 | Collapse a directory or jump to its parent |
 | `enter`                  | Open a directory, or a file's content      |
+| `o`                      | Open the selection in Zed                  |
 | `space`                  | Fold or unfold a directory                 |
 | `tab`, `shift+tab`       | Next or previous tab                       |
 | `r`                      | Refresh the tree and the open preview      |
@@ -136,6 +155,7 @@ The Files preview:
 | `pageup` / `pagedown`    | Scroll one page               |
 | `ctrl+home` / `ctrl+end` | Jump to the top or bottom     |
 | `esc`, `backspace`       | Back to the tree, cursor kept |
+| `o`                      | Open in Zed at the top line   |
 | `tab`, `shift+tab`       | Next or previous tab          |
 | `q`, `ctrl+c`            | Quit                          |
 
@@ -148,6 +168,7 @@ The Git tab — file list:
 | `pageup` / `pagedown`    | Move one window                      |
 | `ctrl+home` / `ctrl+end` | Jump to the first or last file       |
 | `enter`                  | Open the selected file's diff        |
+| `o`                      | Open the change in Zed's diff view   |
 | `space`                  | Stage or unstage the selected file   |
 | `a`                      | Stage every change                   |
 | `c`                      | Focus the commit message box         |
@@ -168,6 +189,7 @@ The diff view:
 | `ctrl+home` / `ctrl+end` | Jump to the top or bottom            |
 | `esc`, `backspace`       | Back to the list                     |
 | `c`                      | Back to the list with the commit box |
+| `o`                      | Open this diff in Zed                |
 | `p` / `P`                | Pull / push                          |
 | `tab`, `shift+tab`       | Next or previous tab                 |
 | `q`, `ctrl+c`            | Quit                                 |
@@ -191,6 +213,7 @@ The Worktrees tab — worktree list:
 | `pageup` / `pagedown`    | Move one window                      |
 | `ctrl+home` / `ctrl+end` | Jump to the first or last checkout   |
 | `n`                      | Create a worktree from a branch name |
+| `o`                      | Open the selected checkout in Zed    |
 | `r`                      | Re-run `git worktree list`           |
 | `tab`, `shift+tab`       | Next or previous tab                 |
 | `q`, `ctrl+c`            | Quit                                 |

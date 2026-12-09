@@ -32,6 +32,12 @@ export class DiffDoc implements Component {
     this.rendered?.document.invalidate();
   }
 
+  lineAt(row: number): number | null {
+    if (this.readContent().kind !== 'text') return null;
+
+    return this.textDocument.lineAt(row);
+  }
+
   render(width: number): readonly string[] {
     const content = this.readContent();
     if (content.kind === 'image-pair') return this.pairDocument(content.pair).render(width);

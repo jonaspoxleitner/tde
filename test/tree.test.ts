@@ -94,6 +94,30 @@ test('renders a truncation row for a capped directory and for the root', () => {
   assert.deepEqual(rows(tree).at(-1), '   … more entries');
 });
 
+test('getSelected reports the kind and path of the selected row', () => {
+  const tree = treeWith([dir('src'), file('README.md'), entry('link', 'symlink')]);
+  tree.setChildren('src', [file('src/main.ts')], false);
+  tree.setExpanded(new Set(['src']));
+
+  tree.setSelected('src');
+  assert.deepEqual(tree.getSelected(), { path: 'src', kind: 'dir' });
+
+  tree.setSelected('src/main.ts');
+  assert.deepEqual(tree.getSelected(), { path: 'src/main.ts', kind: 'file' });
+
+  tree.setSelected('link');
+  assert.deepEqual(tree.getSelected(), { path: 'link', kind: 'symlink' });
+  assert.equal(tree.getSelectedPath(), 'link');
+});
+
+test('getSelected is null when the only row is a note', () => {
+  const tree = new TreePane({ visibleRows: () => 10 });
+  tree.setError('', 'cannot read .: EACCES');
+
+  assert.equal(tree.getSelected(), null);
+  assert.equal(tree.getSelectedPath(), null);
+});
+
 test('moves the cursor with j/k, home, end, ctrl+home, ctrl+end and page keys', () => {
   const tree = treeWith([file('a.txt'), file('b.txt'), file('c.txt'), file('d.txt')], 3);
   const moves: string[] = [];

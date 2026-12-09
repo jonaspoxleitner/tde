@@ -101,6 +101,7 @@ function footerFor(state: AppState, enabled = true): Footer {
       state.suggesting = true;
     },
     suggestEnabled: () => enabled,
+    openEnabled: () => true,
     suggesting: () => state.suggesting,
     onCancelSuggest: () => {
       state.suggesting = false;

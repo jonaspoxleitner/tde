@@ -179,37 +179,63 @@ function contentLines(row: ContentRow, gutter: number, contentWidth: number, bla
   });
 }
 
-export function renderRows(rows: readonly DocumentRow[], width: number, options: RenderOptions): readonly string[] {
-  if (rows.length === 0) return [truncateToWidth(meta(options.emptyLabel), width, ELLIPSIS)];
+export type IndexedRender = {
+  lines: readonly string[];
+  sourceLineAt: (row: number) => number | null;
+};
+
+export function renderRowsIndexed(rows: readonly DocumentRow[], width: number, options: RenderOptions): IndexedRender {
+  if (rows.length === 0) {
+    return { lines: [truncateToWidth(meta(options.emptyLabel), width, ELLIPSIS)], sourceLineAt: () => null };
+  }
 
   const gutter = gutterWidth(width);
   const blankPrefix = gutter === 0 ? '' : `${' '.repeat(gutter)} `;
   const contentWidth = Math.max(1, width - visibleWidth(blankPrefix));
   const lines: string[] = [];
+  const sourceLines: (number | null)[] = [];
+
+  const push = (line: string, sourceLine: number | null): void => {
+    lines.push(line);
+    sourceLines.push(sourceLine);
+  };
 
   for (const row of rows) {
     if (row.kind === 'meta') {
-      for (const chunk of wrapToWidth(row.text, width)) lines.push(meta(chunk));
+      for (const chunk of wrapToWidth(row.text, width)) push(meta(chunk), null);
       continue;
     }
 
     if (row.kind === 'hunk') {
-      lines.push(meta(RULE.repeat(Math.max(1, width))));
-      lines.push(truncateToWidth(hunk(row.text), width, ELLIPSIS));
+      push(meta(RULE.repeat(Math.max(1, width))), null);
+      push(truncateToWidth(hunk(row.text), width, ELLIPSIS), null);
       continue;
     }
 
     if (row.kind === 'gap') {
-      lines.push(`${blankPrefix}${meta(GAP_LABEL)}`);
+      push(`${blankPrefix}${meta(GAP_LABEL)}`, null);
       continue;
     }
 
-    lines.push(...contentLines(row, gutter, contentWidth, blankPrefix));
+    // A deletion row is numbered from the old side, which has no line in the file the editor opens.
+    const sourceLine = row.marker === '-' ? null : row.number;
+    for (const line of contentLines(row, gutter, contentWidth, blankPrefix)) push(line, sourceLine);
   }
 
-  if (options.truncated !== undefined) lines.push(truncateToWidth(meta(options.truncated), width, ELLIPSIS));
+  if (options.truncated !== undefined) push(truncateToWidth(meta(options.truncated), width, ELLIPSIS), null);
 
-  return lines;
+  return {
+    lines,
+    sourceLineAt: (row: number): number | null => {
+      if (!Number.isInteger(row) || row < 0 || row >= sourceLines.length) return null;
+
+      return sourceLines[row] ?? null;
+    },
+  };
+}
+
+export function renderRows(rows: readonly DocumentRow[], width: number, options: RenderOptions): readonly string[] {
+  return renderRowsIndexed(rows, width, options).lines;
 }
 
 export class DocumentView implements Component {
@@ -218,6 +244,7 @@ export class DocumentView implements Component {
   private readonly labels: DocumentLabels;
   private cachedText: string | null = null;
   private cached: ParsedDocument = { rows: [], truncated: false };
+  private sourceLineAt: ((row: number) => number | null) | null = null;
 
   constructor(readText: () => string, parse: (text: string) => ParsedDocument, labels: DocumentLabels) {
     this.readText = readText;
@@ -229,13 +256,19 @@ export class DocumentView implements Component {
     this.cachedText = null;
   }
 
+  lineAt(row: number): number | null {
+    return this.sourceLineAt?.(row) ?? null;
+  }
+
   render(width: number): readonly string[] {
     const parsed = this.parsed(this.readText());
-
-    return renderRows(parsed.rows, width, {
+    const indexed = renderRowsIndexed(parsed.rows, width, {
       emptyLabel: this.labels.emptyLabel,
       truncated: parsed.truncated ? this.labels.truncatedLabel : undefined,
     });
+    this.sourceLineAt = indexed.sourceLineAt;
+
+    return indexed.lines;
   }
 
   private parsed(text: string): ParsedDocument {

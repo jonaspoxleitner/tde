@@ -24,9 +24,9 @@ const HEADER_ROW = 1;
 const SPACER_ROW = HEIGHT - 3;
 const PANE_ROWS = SPACER_ROW - HEADER_ROW - 1;
 const FOOTER_ROWS = 2;
-const DIFF_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit';
-const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab git · q quit';
-const WORKTREES_HINTS = 'n new worktree · j/k move · tab files · r refresh · q quit';
+const DIFF_HINTS = 'esc back · j/k scroll · pageup/pagedown page · o open · tab files · p pull · P push · q quit';
+const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · o open · tab git · q quit';
+const WORKTREES_HINTS = 'n new worktree · o open · j/k move · tab files · r refresh · q quit';
 
 const BLANK_PANE: Component = { render: () => [], invalidate: () => {} };
 
@@ -73,6 +73,7 @@ function footerFor(state: AppState): Footer {
     onBlocked: () => {},
     suggest: () => {},
     suggestEnabled: () => true,
+    openEnabled: () => true,
     suggesting: () => state.suggesting,
     onCancelSuggest: () => {},
   });

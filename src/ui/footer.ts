@@ -13,20 +13,21 @@ import { CommitBox, type CommitBoxOptions } from './commit.ts';
 
 const BELOW_MESSAGE_ROWS = 2;
 
-const LIST_HINTS = 'space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit';
-const DIFF_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit';
+const LIST_HINTS = 'space stage · a all · c commit · enter diff · o open · tab files · p pull · P push · q quit';
+const DIFF_HINTS = 'esc back · j/k scroll · pageup/pagedown page · o open · tab files · p pull · P push · q quit';
 const COMMIT_HINTS = 'enter commit · shift+enter newline · esc cancel';
 const SUGGEST_HINT = 'ctrl+g suggest';
 const SUGGEST_HINTS = 'esc cancel · suggesting commit message…';
 const LOG_HINTS = 'esc/q back · j/k scroll · pageup/pagedown page';
-const TREE_HINTS = 'enter open · ←/→ fold · tab git · r refresh · q quit';
-const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab git · q quit';
-const WORKTREES_HINTS = 'n new worktree · j/k move · tab files · r refresh · q quit';
+const TREE_HINTS = 'enter open · o open · ←/→ fold · tab git · r refresh · q quit';
+const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · o open · tab git · q quit';
+const WORKTREES_HINTS = 'n new worktree · o open · j/k move · tab files · r refresh · q quit';
 const SCRIPTS_HINTS = 'enter args · j/k move · tab files · r rescan · q quit';
 const ARGS_HINTS = 'enter run · esc close';
 const ARGS_HINTS_COMPLETE = 'enter run · tab complete · esc close';
 const CREATE_HINTS = 'enter create · esc close';
 const RUN_HINTS = 'esc back/cancel · j/k scroll · pageup/pagedown page';
+const OPEN_HINT = 'o open';
 
 const TONES: Record<StatusTone, Paint> = {
   neutral: meta,
@@ -34,7 +35,11 @@ const TONES: Record<StatusTone, Paint> = {
   error,
 };
 
-export type FooterOptions = CommitBoxOptions & { argsBar: ArgsBar; createBar: ArgsBar };
+export type FooterOptions = CommitBoxOptions & {
+  argsBar: ArgsBar;
+  createBar: ArgsBar;
+  openEnabled: () => boolean;
+};
 
 export class Footer implements Component, Focusable {
   focused = false;
@@ -113,6 +118,16 @@ export class Footer implements Component, Focusable {
   }
 
   private hints(): string {
+    const hints = this.contextHints();
+    if (this.options.openEnabled()) return hints;
+
+    return hints
+      .split(' · ')
+      .filter((hint) => hint !== OPEN_HINT)
+      .join(' · ');
+  }
+
+  private contextHints(): string {
     if (this.state.mode === 'files') return this.state.treeView === 'file' ? FILE_HINTS : TREE_HINTS;
     if (this.state.mode === 'worktrees') return this.createVisible() ? CREATE_HINTS : WORKTREES_HINTS;
     if (this.state.mode === 'scripts') {

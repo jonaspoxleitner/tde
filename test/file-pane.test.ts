@@ -10,6 +10,8 @@ import { renderLines } from './helpers/render.ts';
 
 const NO_IMAGES: TerminalCapabilities = { images: null, trueColor: false, hyperlinks: false };
 const KITTY: TerminalCapabilities = { images: 'kitty', trueColor: true, hyperlinks: false };
+const PAGE_DOWN = '\x1b[6~';
+const CTRL_HOME = '\x1b[7^';
 
 const RED: ImageData = {
   base64: RED_1X1_PNG.toString('base64'),
@@ -93,6 +95,53 @@ test('a completion superseded by a newer load is discarded', async () => {
   assert.equal(pane.text, 'beta\n');
   assert.equal(pane.loading, false);
   assert.deepEqual(renderLines(pane, 40), ['   1 beta']);
+});
+
+test('lineAtTop reports the source line at the top of the viewport', async () => {
+  const content = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join('\n');
+  const pane = new FilePane({ load: async () => content });
+
+  pane.open('notes.txt');
+  await flush();
+  pane.view.updateLayout(30, 10, () => {});
+  renderLines(pane, 40);
+
+  assert.equal(pane.lineAtTop(), 1);
+
+  pane.handleInput('j');
+  assert.equal(pane.lineAtTop(), 2);
+
+  pane.handleInput(PAGE_DOWN);
+  assert.equal(pane.lineAtTop(), 11);
+
+  pane.handleInput(CTRL_HOME);
+  assert.equal(pane.lineAtTop(), 1);
+});
+
+test('lineAtTop maps a wrapped line to its source line, not its rendered row', async () => {
+  const pane = new FilePane({ load: async () => `${'x'.repeat(200)}\nsecond\n` });
+
+  pane.open('notes.txt');
+  await flush();
+  pane.view.updateLayout(4, 2, () => {});
+  renderLines(pane, 40);
+
+  pane.handleInput('j');
+  pane.handleInput('j');
+
+  assert.equal(pane.view.scrollTop, 2);
+  assert.equal(pane.lineAtTop(), 1);
+});
+
+test('lineAtTop is null for image content', async (t) => {
+  withCapabilities(t, NO_IMAGES);
+  const pane = new FilePane({ load: async () => ({ kind: 'image', image: RED }) });
+
+  pane.open('logo.png');
+  await flush();
+  renderLines(pane, 40);
+
+  assert.equal(pane.lineAtTop(), null);
 });
 
 test('renders an image instead of the file text', async (t) => {

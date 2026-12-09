@@ -4,7 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 
-import { MAX_DIR_ENTRIES, MAX_FILE_BYTES, MAX_FILE_LINES, readDirectory, readFileContent } from '../src/files.ts';
+import {
+  isImageFile,
+  MAX_DIR_ENTRIES,
+  MAX_FILE_BYTES,
+  MAX_FILE_LINES,
+  readDirectory,
+  readFileContent,
+} from '../src/files.ts';
 import { MAX_IMAGE_BYTES } from '../src/images.ts';
 import { BLUE_1X1_PNG, RED_1X1_PNG } from './helpers/images.ts';
 
@@ -165,6 +172,34 @@ test('readFileContent returns image data for a supported image', async (t) => {
     kind: 'image',
     image: { base64: BLUE_1X1_PNG.toString('base64'), mimeType: 'image/png', widthPx: 1, heightPx: 1 },
   });
+});
+
+test('isImageFile sniffs the magic bytes of every supported image', async (t) => {
+  const { root } = await makeRoot(t);
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00]);
+  const gif = Buffer.from('GIF89a\u0001\u0000\u0001\u0000', 'latin1');
+  const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 ')]);
+
+  await writeFile(join(root, 'red.png'), RED_1X1_PNG);
+  await writeFile(join(root, 'photo.jpg'), jpeg);
+  await writeFile(join(root, 'anim.gif'), gif);
+  await writeFile(join(root, 'still.webp'), webp);
+
+  assert.equal(await isImageFile(root, 'red.png'), true);
+  assert.equal(await isImageFile(root, 'photo.jpg'), true);
+  assert.equal(await isImageFile(root, 'anim.gif'), true);
+  assert.equal(await isImageFile(root, 'still.webp'), true);
+});
+
+test('isImageFile is false for text, an image-named svg and a missing file', async (t) => {
+  const { root } = await makeRoot(t);
+  await writeFile(join(root, 'notes.txt'), 'plain text\n');
+  await writeFile(join(root, 'icon.png'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>\n');
+
+  assert.equal(await isImageFile(root, 'notes.txt'), false);
+  assert.equal(await isImageFile(root, 'icon.png'), false);
+  assert.equal(await isImageFile(root, 'gone.png'), false);
+  assert.equal(await isImageFile(root, 'src'), false);
 });
 
 test('readFileContent reports an image over MAX_IMAGE_BYTES with its byte size', async (t) => {

@@ -65,6 +65,66 @@ test('appends a truncation note when the file exceeds the line cap', () => {
   assert.equal(lines.at(-1), '… file truncated');
 });
 
+test('maps every rendered row of a plain file back to its source line', () => {
+  const document = new FileDocument(() => 'alpha\nbeta\ngamma\n');
+
+  renderLines(document, 40);
+
+  assert.deepEqual(
+    [0, 1, 2, 3].map((row) => document.lineAt(row)),
+    [1, 2, 3, null],
+  );
+});
+
+test('maps wrapped rows and the ellipsis row to the line they belong to', () => {
+  const document = new FileDocument(() => `${'x'.repeat(200)}\nsecond\n`);
+
+  const lines = renderLines(document, 40);
+
+  assert.equal(lines.length, 4);
+  assert.ok(lines[2].endsWith('…'), lines[2]);
+  assert.deepEqual(
+    [0, 1, 2, 3].map((row) => document.lineAt(row)),
+    [1, 1, 1, 2],
+  );
+});
+
+test('meta, hunk, gap and deletion rows carry no source line', () => {
+  const diff = [
+    'diff --git a/x b/x',
+    '@@ -1 +1 @@',
+    '-a',
+    '+b',
+    '@@ -9 +9 @@',
+    '-c',
+    '+d',
+    '\\ No newline at end of file',
+    '',
+  ].join('\n');
+  const document = new DiffDoc(() => diff);
+
+  renderLines(document, 80);
+
+  assert.deepEqual(
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((row) => document.lineAt(row)),
+    [null, null, null, null, 1, null, null, null, null, 9, null],
+  );
+});
+
+test('the truncation note carries no source line', () => {
+  const content = Array.from({ length: MAX_LINES + 5 }, (_, index) => `line ${index}`).join('\n');
+  const document = new FileDocument(() => content);
+
+  renderLines(document, 80);
+
+  assert.equal(document.lineAt(MAX_LINES - 1), MAX_LINES);
+  assert.equal(document.lineAt(MAX_LINES), null);
+});
+
+test('reports no source line before the first render', () => {
+  assert.equal(new FileDocument(() => 'alpha\n').lineAt(0), null);
+});
+
 test('every rendered row fits the pane width at 20, 30, 40, 80 and 120 columns in both modes', () => {
   const file = [`\t${'y'.repeat(300)}`, `a-very-long-line-that-keeps-going ${'z'.repeat(300)}`].join('\n');
   const diff = [

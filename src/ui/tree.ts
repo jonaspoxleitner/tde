@@ -8,7 +8,7 @@ import {
   type TuiMouseEventResult,
 } from '@earendil-works/pi-tui';
 
-import type { TreeEntry } from '../files.ts';
+import type { EntryKind, TreeEntry } from '../files.ts';
 import { accent, error, meta, selectedRow, text, type Paint } from '../theme.ts';
 
 const LEADING = ' ';
@@ -39,6 +39,8 @@ type NoteRow = { kind: 'note'; depth: number; message: string; tone: 'meta' | 'e
 type TreeRow = SelectableRow | NoteRow;
 
 type RowContent = { glyph: string; name: string; paint: Paint };
+
+export type TreeSelection = { path: string; kind: EntryKind };
 
 export type TreePaneOptions = {
   visibleRows: () => number;
@@ -148,6 +150,13 @@ export class TreePane implements Component {
   getSelectedPath(): string | null {
     this.resolveSelection();
     return this.selectedPath;
+  }
+
+  getSelected(): TreeSelection | null {
+    const row = this.selectedRow();
+    if (row === undefined) return null;
+
+    return { path: row.path, kind: row.kind };
   }
 
   invalidate(): void {

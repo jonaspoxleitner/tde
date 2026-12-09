@@ -26,18 +26,23 @@ import { FileList } from '../src/ui/list.ts';
 import { renderLines, stripAnsi } from './helpers/render.ts';
 import { stubTui } from './helpers/tui.ts';
 
-const LIST_HINTS = 'space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit';
-const DIFF_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit';
+const LIST_HINTS = 'space stage · a all · c commit · enter diff · o open · tab files · p pull · P push · q quit';
+const LIST_HINTS_OFF = 'space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit';
+const DIFF_HINTS = 'esc back · j/k scroll · pageup/pagedown page · o open · tab files · p pull · P push · q quit';
+const DIFF_HINTS_OFF = 'esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit';
 const COMMIT_HINTS = 'enter commit · shift+enter newline · esc cancel · ctrl+g suggest';
 const SUGGEST_HINTS = 'esc cancel · suggesting commit message…';
 const LOG_HINTS = 'esc/q back · j/k scroll · pageup/pagedown page';
-const TREE_HINTS = 'enter open · ←/→ fold · tab git · r refresh · q quit';
-const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · tab git · q quit';
+const TREE_HINTS = 'enter open · o open · ←/→ fold · tab git · r refresh · q quit';
+const TREE_HINTS_OFF = 'enter open · ←/→ fold · tab git · r refresh · q quit';
+const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · o open · tab git · q quit';
+const FILE_HINTS_OFF = 'esc back · j/k scroll · pageup/pagedown page · tab git · q quit';
 const SCRIPTS_HINTS = 'enter args · j/k move · tab files · r rescan · q quit';
 const ARGS_HINTS = 'enter run · esc close';
 const ARGS_HINTS_COMPLETE = 'enter run · tab complete · esc close';
 const RUN_HINTS = 'esc back/cancel · j/k scroll · pageup/pagedown page';
-const WORKTREES_HINTS = 'n new worktree · j/k move · tab files · r refresh · q quit';
+const WORKTREES_HINTS = 'n new worktree · o open · j/k move · tab files · r refresh · q quit';
+const WORKTREES_HINTS_OFF = 'n new worktree · j/k move · tab files · r refresh · q quit';
 const CREATE_HINTS = 'enter create · esc close';
 const NO_TREE_STATS: TreeStats = { files: 0, truncated: false };
 const NO_SCRIPT_STATS: ScriptStats = { scripts: 0, targets: 0, truncated: false };
@@ -67,7 +72,7 @@ function stateWith(entries: StatusEntry[]): AppState {
   return state;
 }
 
-function footerFor(state: AppState, argsBar = new ArgsBar(), createBar = new ArgsBar()): Footer {
+function footerFor(state: AppState, argsBar = new ArgsBar(), createBar = new ArgsBar(), openEnabled = true): Footer {
   return new Footer(state, {
     tui: stubTui(),
     argsBar,
@@ -78,6 +83,7 @@ function footerFor(state: AppState, argsBar = new ArgsBar(), createBar = new Arg
     onBlocked: () => {},
     suggest: () => {},
     suggestEnabled: () => true,
+    openEnabled: () => openEnabled,
     suggesting: () => state.suggesting,
     onCancelSuggest: () => {},
   });
@@ -107,6 +113,10 @@ function headerFor(
 
 function hintLine(state: AppState): string {
   return stripAnsi(footerLines(state).at(-1) ?? '').trim();
+}
+
+function disabledHintLine(state: AppState): string {
+  return stripAnsi(footerFor(state, new ArgsBar(), new ArgsBar(), false).render(200).at(-1) ?? '').trim();
 }
 
 function focusedHintLine(state: AppState): string {
@@ -166,6 +176,34 @@ test('a focused footer outside the list still shows the view hints', () => {
 
   state.view = 'log';
   assert.equal(focusedHintLine(state), LOG_HINTS);
+});
+
+test('every hint row offers o open and drops it with the feature off', () => {
+  const state = stateWith([modified('a.txt')]);
+
+  assert.equal(disabledHintLine(state), LIST_HINTS_OFF);
+
+  state.view = 'diff';
+  assert.equal(disabledHintLine(state), DIFF_HINTS_OFF);
+
+  state.view = 'list';
+  state.mode = 'files';
+  assert.equal(disabledHintLine(state), TREE_HINTS_OFF);
+
+  openFileInTree(state, 'a.txt');
+  assert.equal(disabledHintLine(state), FILE_HINTS_OFF);
+
+  state.mode = 'worktrees';
+  assert.equal(disabledHintLine(state), WORKTREES_HINTS_OFF);
+
+  state.mode = 'scripts';
+  assert.equal(disabledHintLine(state), SCRIPTS_HINTS);
+
+  assert.ok(TREE_HINTS.includes('o open'));
+  assert.ok(FILE_HINTS.includes('o open'));
+  assert.ok(LIST_HINTS.includes('o open'));
+  assert.ok(DIFF_HINTS.includes('o open'));
+  assert.ok(WORKTREES_HINTS.includes('o open'));
 });
 
 test('the footer renders two rows without the box outside the Git list', () => {

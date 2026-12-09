@@ -6,13 +6,15 @@ import { normalizeContent, textOf, type PaneContent } from './content.ts';
 const ELLIPSIS = '…';
 const DEFAULT_LOADING_LABEL = 'loading …';
 
+export type PaneDocument = Component & { lineAt?: (row: number) => number | null };
+
 export type PathPaneOptions = {
   load: (path: string) => Promise<string | PaneContent>;
   createDocument: (
     content: () => PaneContent,
     viewportRows: () => number,
     currentPath: () => string | null,
-  ) => Component;
+  ) => PaneDocument;
   onUpdate?: () => void;
   loadingLabel?: string;
 };
@@ -26,7 +28,7 @@ export class PathPane implements Component {
   private content: PaneContent = { kind: 'text', text: '' };
   private readonly load: (path: string) => Promise<string | PaneContent>;
   private readonly onUpdate: (() => void) | undefined;
-  private readonly document: Component;
+  private readonly document: PaneDocument;
   private readonly loadingLabel: string;
   private requestSeq = 0;
   private path: string | null = null;
@@ -53,6 +55,10 @@ export class PathPane implements Component {
 
   get text(): string {
     return textOf(this.content);
+  }
+
+  lineAtTop(): number | null {
+    return this.document.lineAt?.(this.view.scrollTop) ?? null;
   }
 
   open(path: string): void {

@@ -154,6 +154,29 @@ test('every row fits the pane width at 20, 30, 40, 80 and 120 columns', () => {
   }
 });
 
+test('maps an addition to its new-side line and a deletion to no line', () => {
+  const diff = ['@@ -10,2 +20,2 @@', ' a', '-b', '+c', ' d', ''].join('\n');
+  const document = new DiffDoc(() => diff);
+
+  renderLines(document, 80);
+
+  assert.deepEqual(
+    [2, 3, 4, 5].map((row) => document.lineAt(row)),
+    [10, null, 21, 12],
+  );
+});
+
+test('an image pair reports no source line', async (t) => {
+  withCapabilities(t, NO_IMAGES);
+  const pane = new DiffPane({ load: async () => ({ kind: 'image-pair', pair: IMAGE_PAIR }) });
+
+  pane.open('logo.png');
+  await flush();
+  renderLines(pane, 40);
+
+  assert.equal(pane.lineAtTop(), null);
+});
+
 test('marks binary diffs instead of rendering their bytes', () => {
   const tracked = ['diff --git a/x.bin b/x.bin', 'index 1..2 100644', 'Binary files a/x.bin and b/x.bin differ', ''];
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { access } from 'node:fs/promises';
 import path from 'node:path';
 
 import { type Component, matchesKey, ProcessTerminal, TuiAltScreen, type TUI } from '@earendil-works/pi-tui';
@@ -23,9 +24,11 @@ import {
 } from './git.ts';
 import { aiConfig, buildPrompt, CANCELLED_MESSAGE, suggestMessage } from './ai.ts';
 import { scriptCommand } from './command.ts';
-import { readDirectory, readFileContent, type TreeEntry } from './files.ts';
+import { cleanupDiffSides, prepareDiffSides, type DiffSides } from './diff-sides.ts';
+import { isImageFile, readDirectory, readFileContent, type TreeEntry } from './files.ts';
 import { readImageDiff } from './image-diff.ts';
 import { formatBytes, MAX_IMAGE_BYTES } from './images.ts';
+import { appOpenArgs, openArgs as editorArgs, openConfig, openInEditor, zedDiffArgs } from './open.ts';
 import { splitArgs, startRun, type RunHandle, type RunStatus } from './runner.ts';
 import { listScripts, type ScriptEntry } from './scripts.ts';
 import {
@@ -87,6 +90,8 @@ const BRANCH_REQUIRED = 'branch name required';
 const WORKTREE_FAILED = 'could not create worktree';
 const WORKTREE_BUSY = 'a worktree operation is already in progress';
 const PREPARING_WORKTREE = 'Preparing worktree';
+const DELETED_IMAGE = 'file is deleted — nothing to open';
+const NO_IMAGE_OPENER = 'no image opener on this platform — set TDE_OPEN_APP';
 
 type DirectoryLoad = { entries: TreeEntry[]; truncated: boolean };
 
@@ -236,6 +241,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   const headerHeight = header.height;
 
   const ai = aiConfig();
+  const opener = openConfig();
   const footer = new Footer(state, {
     tui,
     argsBar,
@@ -249,6 +255,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     },
     suggest: () => void generateCommitMessage(),
     suggestEnabled: () => ai !== null,
+    openEnabled: () => opener !== null,
     suggesting: () => state.suggesting,
     onCancelSuggest: () => suggestAbort?.abort(),
   });
@@ -308,6 +315,8 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   let suggestAbort: AbortController | undefined;
   let run: RunHandle | undefined;
   let argsEntry: ScriptEntry | null = null;
+  let opening = false;
+  const snapshotDirs = new Set<DiffSides>();
 
   const paneOf = (component: Component | null): Component | null => {
     if (component === filePane.view) return filePane;
@@ -785,6 +794,147 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     tui.requestRender();
   };
 
+  const absolute = (relPath: string): string => path.resolve(repo.root, relPath);
+
+  const pathExists = async (target: string): Promise<boolean> => {
+    try {
+      await access(target);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const launch = async (command: string, args: readonly string[], message: string): Promise<boolean> => {
+    try {
+      await openInEditor({ command }, args, repo.root);
+      setStatus(state, 'success', message);
+      return true;
+    } catch (error) {
+      setStatus(state, 'error', errorMessage(error));
+      return false;
+    } finally {
+      tui.requestRender();
+    }
+  };
+
+  const openInApp = async (target: string, display: string): Promise<void> => {
+    if (opener === null) return;
+
+    const command = opener.appCommand;
+    const args = appOpenArgs(opener, target);
+    if (command === null || args === null) {
+      setStatus(state, 'error', NO_IMAGE_OPENER);
+      tui.requestRender();
+      return;
+    }
+
+    await launch(command, args, `opened ${display}`);
+  };
+
+  const openEditorPath = async (relPath: string, line: number | null): Promise<void> => {
+    if (opener === null) return;
+
+    const target = absolute(relPath);
+    const location = line === null ? target : `${target}:${line}`;
+    const display = line === null ? relPath : `${relPath}:${line}`;
+
+    await launch(opener.command, editorArgs(opener, location), `opened ${display}`);
+  };
+
+  const openChangedEntry = async (relPath: string | null): Promise<void> => {
+    if (opener === null || relPath === null) return;
+
+    const entry = state.files.find((file) => file.path === relPath);
+    if (entry === undefined) return;
+
+    if ((await readImageDiff(cwd, repo.root, entry)) !== null) {
+      const copy = absolute(entry.path);
+      if (!(await pathExists(copy))) {
+        setStatus(state, 'error', DELETED_IMAGE);
+        tui.requestRender();
+        return;
+      }
+
+      await openInApp(copy, entry.path);
+      return;
+    }
+
+    const sides = await prepareDiffSides(repo.root, entry);
+    snapshotDirs.add(sides);
+
+    const opened = await launch(
+      opener.command,
+      zedDiffArgs(opener, sides.before, sides.after),
+      `opened ${entry.path} as a diff`,
+    );
+    if (opened) return;
+
+    snapshotDirs.delete(sides);
+    await cleanupDiffSides(sides);
+  };
+
+  const openFilesSelection = async (): Promise<void> => {
+    if (state.treeView === 'file' && state.filePath !== null) {
+      const relPath = state.filePath;
+
+      if (await isImageFile(repo.root, relPath)) {
+        await openInApp(absolute(relPath), relPath);
+        return;
+      }
+
+      await openEditorPath(relPath, filePane.lineAtTop());
+      return;
+    }
+
+    const selected = tree.getSelected();
+    if (selected === null) return;
+
+    if (await isImageFile(repo.root, selected.path)) {
+      await openInApp(absolute(selected.path), selected.path);
+      return;
+    }
+
+    await openEditorPath(selected.path, null);
+  };
+
+  const openWorktreeSelection = async (): Promise<void> => {
+    if (opener === null) return;
+
+    const worktree = worktreeList.getSelected();
+    if (worktree === null) return;
+
+    await launch(opener.command, editorArgs(opener, worktree.path), `opened ${worktree.path}`);
+  };
+
+  const openSelected = async (): Promise<void> => {
+    if (opener === null || opening) return;
+
+    opening = true;
+
+    try {
+      if (state.mode === 'files') {
+        await openFilesSelection();
+        return;
+      }
+
+      if (state.mode === 'worktrees') {
+        await openWorktreeSelection();
+        return;
+      }
+
+      if (state.mode === 'git') {
+        const relPath = state.view === 'diff' ? diff.currentPath : (list.getSelectedFile()?.path ?? null);
+        await openChangedEntry(relPath);
+      }
+    } catch (error) {
+      setStatus(state, 'error', errorMessage(error));
+      tui.requestRender();
+    } finally {
+      opening = false;
+    }
+  };
+
   const showList = (): void => {
     state.view = 'list';
     focusActivePane();
@@ -995,6 +1145,8 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       run?.cancel();
       stopWatching();
       suggestAbort?.abort();
+      for (const sides of snapshotDirs) void cleanupDiffSides(sides);
+      snapshotDirs.clear();
       tui.stop({ preserveScreen: true });
       resolve();
     };
@@ -1035,6 +1187,11 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
           return { consume: true };
         }
 
+        if (opener !== null && matchesKey(data, 'o')) {
+          void openSelected();
+          return { consume: true };
+        }
+
         if (state.treeView === 'file' && (matchesKey(data, 'escape') || matchesKey(data, 'backspace'))) {
           backToTree();
           return { consume: true };
@@ -1051,6 +1208,11 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
 
         if (matchesKey(data, 'r')) {
           void reload();
+          return { consume: true };
+        }
+
+        if (opener !== null && matchesKey(data, 'o')) {
+          void openSelected();
           return { consume: true };
         }
 
@@ -1104,6 +1266,11 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
 
       if (matchesKey(data, 'r')) {
         void reload();
+        return { consume: true };
+      }
+
+      if (opener !== null && matchesKey(data, 'o')) {
+        void openSelected();
         return { consume: true };
       }
 
