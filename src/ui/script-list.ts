@@ -10,6 +10,7 @@ import {
 
 import type { ScriptEntry } from '../scripts.ts';
 import { cursor, meta, selectedRow, text } from '../theme.ts';
+import { wheelScroll } from './wheel.ts';
 
 const CURSOR = '→ ';
 const GUTTER = '  ';
@@ -176,6 +177,16 @@ export class ScriptList implements Component {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type === 'wheel') {
+      const scroll = wheelScroll(event);
+      if (scroll === null) return undefined;
+
+      const before = this.selectedIndex;
+      this.moveTo(this.selectedIndex + scroll.direction * scroll.lines);
+
+      return { handled: true, render: this.selectedIndex !== before };
+    }
+
     if (event.type !== 'click') return undefined;
 
     const row = this.rows[this.startIndex + event.y];

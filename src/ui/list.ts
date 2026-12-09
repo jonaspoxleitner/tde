@@ -10,6 +10,7 @@ import {
 
 import { indexHasChanges, type StatusEntry } from '../git.ts';
 import { cursor, label, meta, selectedRow, stagedGlyph, statusStyle, success, unstagedGlyph } from '../theme.ts';
+import { wheelScroll } from './wheel.ts';
 
 export type FileListOptions = {
   visibleRows: () => number;
@@ -226,6 +227,13 @@ export class FileList implements Component {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type === 'wheel') {
+      const scroll = wheelScroll(event);
+      if (scroll === null) return undefined;
+
+      return { handled: true, render: this.moveLines(scroll.lines, scroll.direction) };
+    }
+
     if (event.type !== 'click') return undefined;
 
     const target = this.rows[this.startIndex + event.y];
@@ -265,6 +273,25 @@ export class FileList implements Component {
     const body = `${head}${padding}${tail}`;
 
     return selected ? selectedRow(body) : body;
+  }
+
+  private moveLines(lines: number, direction: 1 | -1): boolean {
+    const start = this.selectedRow;
+    let row = start;
+
+    for (let line = 0; line < lines; line += 1) {
+      let next = row + direction;
+      while (next >= 0 && next < this.rows.length && this.rows[next].kind !== 'file') next += direction;
+      if (next < 0 || next >= this.rows.length) break;
+
+      row = next;
+    }
+
+    const target = this.rows[row];
+    if (row === start || target?.kind !== 'file') return false;
+
+    this.setSelected(target.index);
+    return true;
   }
 
   private moveBy(delta: number): void {

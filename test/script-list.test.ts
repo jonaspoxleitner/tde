@@ -56,6 +56,10 @@ function click(y: number): TuiMouseEvent {
   };
 }
 
+function wheel(delta: number): TuiMouseEvent {
+  return { ...click(0), type: 'wheel', button: 'none', wheelDelta: delta };
+}
+
 function assertCursorVisible(list: ScriptList): void {
   const { startIndex, endIndex } = list.getVisibleRange();
   const row = list.selectedRow;
@@ -188,6 +192,23 @@ test('a click selects the row and opens its arguments without claiming focus, wh
 
   assert.deepEqual(calls, ['move make:Makefile:test', 'args make:Makefile:test']);
   assert.equal(list.getSelected()?.id, 'make:Makefile:test');
+});
+
+test('the mouse wheel moves the selected entry by the reported lines', () => {
+  const calls: string[] = [];
+  const list = new ScriptList({ visibleRows: () => 10, onMove: (id) => calls.push(id) });
+  list.setEntries([shell('a.sh'), shell('b.sh'), make('Makefile', 'test')]);
+
+  assert.deepEqual(list.handleMouse(wheel(2)), { handled: true, render: true });
+  assert.equal(list.getSelected()?.id, 'make:Makefile:test');
+  assert.deepEqual(list.handleMouse(wheel(-1)), { handled: true, render: true });
+  assert.equal(list.getSelected()?.id, 'shell:b.sh');
+  assert.deepEqual(calls, ['make:Makefile:test', 'shell:b.sh']);
+
+  assert.deepEqual(list.handleMouse(wheel(-9)), { handled: true, render: true });
+  assert.equal(list.getSelected()?.id, 'shell:a.sh');
+  assert.deepEqual(list.handleMouse(wheel(-1)), { handled: true, render: false });
+  assert.equal(list.handleMouse({ ...wheel(1), wheelDelta: 0 }), undefined);
 });
 
 test('an empty list renders the rescan hint', () => {

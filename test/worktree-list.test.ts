@@ -62,6 +62,10 @@ function click(y: number): TuiMouseEvent {
   };
 }
 
+function wheel(delta: number): TuiMouseEvent {
+  return { ...click(0), type: 'wheel', button: 'none', wheelDelta: delta };
+}
+
 function assertCursorVisible(list: WorktreeList): void {
   const { startIndex, endIndex } = list.getVisibleRange();
 
@@ -187,6 +191,29 @@ test('n asks for a new worktree and j does not', () => {
   list.handleInput('n');
 
   assert.equal(created, 1);
+});
+
+test('the mouse wheel moves the selected checkout by the reported lines', () => {
+  const moves: number[] = [];
+  const list = new WorktreeList({ visibleRows: () => 10, onMove: (index) => moves.push(index) });
+  list.setWorktrees(
+    [
+      mainWorktree(),
+      worktree('/repo-worktrees/feat/x', 'feat/x', '2222222222222222222222222222222222222222'),
+      worktree('/repo-worktrees/feat/y', 'feat/y', '3333333333333333333333333333333333333333'),
+    ],
+    0,
+  );
+
+  assert.deepEqual(list.handleMouse(wheel(2)), { handled: true, render: true });
+  assert.equal(list.getSelected()?.branch, 'feat/y');
+  assert.deepEqual(list.handleMouse(wheel(-1)), { handled: true, render: true });
+  assert.equal(list.getSelected()?.branch, 'feat/x');
+  assert.deepEqual(list.handleMouse(wheel(-9)), { handled: true, render: true });
+  assert.equal(list.getSelected()?.branch, 'main');
+  assert.deepEqual(list.handleMouse(wheel(-1)), { handled: true, render: false });
+  assert.deepEqual(moves, [2, 1, 0]);
+  assert.equal(list.handleMouse({ ...wheel(1), wheelDelta: 0 }), undefined);
 });
 
 test('a click selects the row under the cursor and empty rows are left alone', () => {

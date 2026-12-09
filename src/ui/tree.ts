@@ -10,6 +10,7 @@ import {
 
 import type { EntryKind, TreeEntry } from '../files.ts';
 import { accent, error, meta, selectedRow, text, type Paint } from '../theme.ts';
+import { wheelScroll } from './wheel.ts';
 
 const LEADING = ' ';
 const INDENT_WIDTH = 2;
@@ -252,6 +253,13 @@ export class TreePane implements Component {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type === 'wheel') {
+      const scroll = wheelScroll(event);
+      if (scroll === null) return undefined;
+
+      return { handled: true, render: this.movePage(scroll.lines, scroll.direction) };
+    }
+
     if (event.type !== 'click') return undefined;
 
     const index = this.startIndex + event.y;
@@ -342,10 +350,10 @@ export class TreePane implements Component {
     this.onMove?.(row.path);
   }
 
-  private movePage(steps: number, direction: 1 | -1): void {
+  private movePage(steps: number, direction: 1 | -1): boolean {
     const rows = this.rows();
     this.resolveSelection();
-    if (this.selectedIndex === -1) return;
+    if (this.selectedIndex === -1) return false;
 
     let index = this.selectedIndex;
     for (let step = 0; step < steps; step += 1) {
@@ -355,7 +363,10 @@ export class TreePane implements Component {
       index = next;
     }
 
-    if (index !== this.selectedIndex) this.selectAt(index);
+    if (index === this.selectedIndex) return false;
+
+    this.selectAt(index);
+    return true;
   }
 
   private expandSelected(): void {

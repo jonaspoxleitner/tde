@@ -47,6 +47,10 @@ function click(x: number, y: number): TuiMouseEvent {
   };
 }
 
+function wheel(delta: number): TuiMouseEvent {
+  return { ...click(3, 0), type: 'wheel', button: 'none', wheelDelta: delta };
+}
+
 function rows(tree: TreePane, width = 80): string[] {
   return renderLines(tree, width).map((line) => line.trimEnd());
 }
@@ -261,6 +265,36 @@ test('clicking a row selects it, toggles directories and opens files', () => {
 
   assert.deepEqual(opened, ['README.md']);
   assert.deepEqual(moves, ['src', 'README.md']);
+});
+
+test('the mouse wheel moves the cursor by the reported lines and scrolls the window', () => {
+  const entries = Array.from({ length: 30 }, (_value, index) => file(`f${index}.txt`));
+  const tree = treeWith(entries, 10);
+  const moves: string[] = [];
+  tree.onMove = (path) => moves.push(path);
+
+  assert.deepEqual(tree.handleMouse(wheel(6)), { handled: true, render: true });
+  assert.equal(tree.getSelectedPath(), 'f6.txt');
+  assert.equal(tree.startIndex, 1);
+
+  assert.deepEqual(tree.handleMouse(wheel(-2)), { handled: true, render: true });
+  assert.equal(tree.getSelectedPath(), 'f4.txt');
+  assert.deepEqual(moves, ['f6.txt', 'f4.txt']);
+
+  assert.deepEqual(tree.handleMouse(wheel(-9)), { handled: true, render: true });
+  assert.equal(tree.getSelectedPath(), 'f0.txt');
+  assert.deepEqual(tree.handleMouse(wheel(-1)), { handled: true, render: false });
+  assert.equal(tree.handleMouse({ ...wheel(1), wheelDelta: 0 }), undefined);
+});
+
+test('the mouse wheel steps over note rows instead of selecting them', () => {
+  const tree = treeWith([dir('src'), file('a.txt')]);
+  tree.setError('src', 'cannot read src');
+  tree.setExpanded(new Set(['src']));
+
+  tree.handleMouse(wheel(1));
+
+  assert.equal(tree.getSelectedPath(), 'a.txt');
 });
 
 test('a click on a note row is ignored', () => {

@@ -71,6 +71,10 @@ function click(x: number, y: number): TuiMouseEvent {
   };
 }
 
+function wheel(delta: number): TuiMouseEvent {
+  return { ...click(1, 0), type: 'wheel', button: 'none', wheelDelta: delta };
+}
+
 function assertCursorVisible(list: FileList): void {
   const { startIndex, endIndex } = list.getVisibleRange();
   const row = list.selectedRow;
@@ -287,6 +291,22 @@ test('a click on the cursor gutter opens the file', () => {
 
   assert.deepEqual(list.handleMouse(click(1, 0)), { handled: true, focus: true });
   assert.deepEqual(calls, ['open a.txt']);
+});
+
+test('the mouse wheel moves the selected file by the reported lines, skipping group headings', () => {
+  const moves: number[] = [];
+  const list = new FileList({ visibleRows: () => 10, onMove: (index) => moves.push(index) });
+  list.setFiles([modified('a.txt'), modified('b.txt'), untracked('new.txt')], new Set(), 0);
+
+  assert.deepEqual(list.handleMouse(wheel(2)), { handled: true, render: true });
+  assert.equal(list.getSelectedFile()?.path, 'new.txt');
+  assert.deepEqual(list.handleMouse(wheel(-1)), { handled: true, render: true });
+  assert.equal(list.getSelectedFile()?.path, 'b.txt');
+  assert.deepEqual(list.handleMouse(wheel(-9)), { handled: true, render: true });
+  assert.equal(list.getSelectedFile()?.path, 'a.txt');
+  assert.deepEqual(list.handleMouse(wheel(-1)), { handled: true, render: false });
+  assert.deepEqual(moves, [2, 1, 0]);
+  assert.equal(list.handleMouse({ ...wheel(1), wheelDelta: 0 }), undefined);
 });
 
 test('a click on a group heading or outside the rows is ignored', () => {

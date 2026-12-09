@@ -10,6 +10,7 @@ import {
 
 import type { Worktree } from '../worktrees.ts';
 import { cursor, label, meta, selectedRow, text, type Paint } from '../theme.ts';
+import { wheelScroll } from './wheel.ts';
 
 const CURSOR = '→ ';
 const GUTTER = '  ';
@@ -180,6 +181,16 @@ export class WorktreeList implements Component {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type === 'wheel') {
+      const scroll = wheelScroll(event);
+      if (scroll === null) return undefined;
+
+      const before = this.selection;
+      this.moveTo(this.selection + scroll.direction * scroll.lines);
+
+      return { handled: true, render: this.selection !== before };
+    }
+
     if (event.type !== 'click') return undefined;
 
     const index = this.startIndex + event.y;

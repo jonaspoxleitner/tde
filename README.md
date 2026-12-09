@@ -43,7 +43,7 @@ PNG, JPEG, GIF and WebP files are previewed as images instead of `binary file (s
 
 ## The Git tab
 
-The file list shows what `git status` reports, with untracked files grouped under `untracked (N)`. `space` stages or unstages the selected file, `a` stages every change, and `enter` opens the file's diff. A click on a row's checkbox stages it; a click anywhere else on the row opens its diff. Staged state always comes from `git status`, so a `git add` in another pane shows up on `r`. A clean working tree renders `✓ nothing to commit`.
+The file list shows what `git status` reports, with untracked files grouped under `untracked (N)`. `space` stages or unstages the selected file, `a` stages every change, and `enter` opens the file's diff. A click on a row's checkbox stages it; a click anywhere else on the row opens its diff, and the mouse wheel moves the cursor. Staged state always comes from `git status`, so a `git add` in another pane shows up on `r`. A clean working tree renders `✓ nothing to commit`.
 
 The diff view numbers the lines from the correct side of the change and marks additions and deletions by color. `j`/`k` and the page keys scroll it, `esc` or `backspace` returns to the list, and `c` returns to the list with the commit box focused, so a message can be written mid-review.
 
@@ -145,7 +145,7 @@ The Files tree:
 | `r`                      | Refresh the tree and the open preview      |
 | `q`, `ctrl+c`            | Quit                                       |
 
-A click on a directory toggles it, and a click on a file opens it.
+A click on a directory toggles it, a click on a file opens it, and the mouse wheel moves the cursor.
 
 The Files preview:
 
@@ -158,6 +158,8 @@ The Files preview:
 | `o`                      | Open in Zed at the top line   |
 | `tab`, `shift+tab`       | Next or previous tab          |
 | `q`, `ctrl+c`            | Quit                          |
+
+The mouse wheel scrolls the preview one line per notch.
 
 The Git tab — file list:
 
@@ -218,7 +220,7 @@ The Worktrees tab — worktree list:
 | `tab`, `shift+tab`       | Next or previous tab                 |
 | `q`, `ctrl+c`            | Quit                                 |
 
-A click on a row selects it.
+A click on a row selects it, and the mouse wheel moves the cursor.
 
 The branch bar:
 
@@ -240,7 +242,7 @@ The Scripts tab — script list:
 | `tab`, `shift+tab`       | Next or previous tab                     |
 | `q`, `ctrl+c`            | Quit                                     |
 
-A click on a row selects it and opens its args bar, like `enter`; a click never starts a run.
+A click on a row selects it and opens its args bar, like `enter`; a click never starts a run, and the mouse wheel moves the cursor.
 
 The args bar:
 
