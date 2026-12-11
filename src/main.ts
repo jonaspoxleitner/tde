@@ -12,6 +12,7 @@ import {
   pull,
   push,
   readDiff,
+  readStatus,
   runGitCommand,
   stage,
   stageAll,
@@ -30,8 +31,10 @@ import { readImageDiff } from './image-diff.ts';
 import { formatBytes, MAX_IMAGE_BYTES } from './images.ts';
 import { appOpenArgs, openArgs as editorArgs, openConfig, openInEditor, zedDiffArgs } from './open.ts';
 import { splitArgs, startRun, type RunHandle, type RunStatus } from './runner.ts';
+import { checkoutRef, listRefs, type Ref } from './refs.ts';
 import { listScripts, type ScriptEntry } from './scripts.ts';
 import {
+  applyRefs,
   applyWorktrees,
   clearStatus,
   closeArgs,
@@ -42,9 +45,11 @@ import {
   openCreate,
   openFileInTree,
   refresh,
+  selectRef,
   selectScript,
   selectTree,
   selectWorktree,
+  setGitView,
   setMode,
   setScriptArgs,
   setStatus,
@@ -53,6 +58,7 @@ import {
   showTree,
   toggleDir,
   type AppState,
+  type RefView,
   type StatusTone,
 } from './state.ts';
 import { setAppearance } from './theme.ts';
@@ -63,11 +69,14 @@ import { DiffPane } from './ui/diff.ts';
 import { FilePane } from './ui/file-pane.ts';
 import { Footer } from './ui/footer.ts';
 import { Header, type ScriptStats, type TreeStats } from './ui/header.ts';
+import { cycleGitView, GIT_VIEW_BAR_HEIGHT, GIT_VIEW_LABELS, type GitView } from './ui/git-views.ts';
 import { createLayout, SPACER_MIN_ROWS } from './ui/layout.ts';
 import { FileList } from './ui/list.ts';
 import { LogPane } from './ui/log.ts';
+import { RefList } from './ui/ref-list.ts';
 import { RunPane, runExitText } from './ui/run-view.ts';
 import { ScriptList } from './ui/script-list.ts';
+import { TabRow } from './ui/tab-row.ts';
 import { TAB_BAR_HEIGHT, cycleTab, TabBar, visibleTabs, type Tab } from './ui/tabs.ts';
 import { TreePane } from './ui/tree.ts';
 import { WorktreeList } from './ui/worktree-list.ts';
@@ -92,6 +101,11 @@ const WORKTREE_BUSY = 'a worktree operation is already in progress';
 const PREPARING_WORKTREE = 'Preparing worktree';
 const DELETED_IMAGE = 'file is deleted — nothing to open';
 const NO_IMAGE_OPENER = 'no image opener on this platform — set TDE_OPEN_APP';
+const NO_BRANCHES = 'no branches found · press r to refresh';
+const NO_TAGS = 'no tags found · press r to refresh';
+const CHECKOUT_BUSY = 'a checkout is already in progress';
+const CHECKOUT_DIRTY = 'working tree has changes — commit or discard first';
+const CHECKOUT_FAILED = 'checkout failed';
 
 type DirectoryLoad = { entries: TreeEntry[]; truncated: boolean };
 
@@ -135,6 +149,18 @@ function worktreeFailureLine(result: GitResult): string {
   );
 
   return lines[0] ?? WORKTREE_FAILED;
+}
+
+function checkoutFailureLine(result: GitResult): string {
+  return outputLines(`${result.stderr}\n${result.stdout}`)[0] ?? CHECKOUT_FAILED;
+}
+
+// A remote is checked out as the local branch named after its first slash, which `git status` reports as the branch.
+function checkoutMessage(ref: Ref, branch: string): string {
+  if (ref.kind === 'tag') return `checked out tag ${ref.shortName} (detached HEAD)`;
+  if (ref.kind === 'remote') return `checked out ${branch} tracking ${ref.shortName}`;
+
+  return `checked out ${ref.shortName}`;
 }
 
 function parseArgs(argv: readonly string[]): Options {
@@ -261,7 +287,9 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
   });
   const footerHeight = (): number => footer.height;
   const spacerRows = (): number => (terminal.rows >= SPACER_MIN_ROWS ? 1 : 0);
-  const paneRows = (): number => terminal.rows - TAB_BAR_HEIGHT - headerHeight - footerHeight() - spacerRows();
+  const gitViewRows = (): number => (state.mode === 'git' ? GIT_VIEW_BAR_HEIGHT : 0);
+  const paneRows = (): number =>
+    terminal.rows - TAB_BAR_HEIGHT - headerHeight - gitViewRows() - footerHeight() - spacerRows();
 
   const list = new FileList({
     visibleRows: paneRows,
@@ -290,6 +318,26 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     visibleRows: paneRows,
     onMove: (index) => selectWorktree(state, index),
     onNew: () => openCreateBar(),
+  });
+
+  const gitViews = new TabRow<GitView>({
+    items: GIT_VIEW_LABELS,
+    active: state.gitView,
+    onSelect: (view) => switchGitView(view),
+  });
+
+  const branchList = new RefList({
+    visibleRows: paneRows,
+    emptyLabel: NO_BRANCHES,
+    onMove: (shortName) => selectRef(state, 'branches', shortName),
+    onCheckout: (ref) => void checkoutSelected('branches', ref),
+  });
+
+  const tagList = new RefList({
+    visibleRows: paneRows,
+    emptyLabel: NO_TAGS,
+    onMove: (shortName) => selectRef(state, 'tags', shortName),
+    onCheckout: (ref) => void checkoutSelected('tags', ref),
   });
 
   const tabs = new TabBar({ onSelect: (tab) => switchTab(tab) });
@@ -420,6 +468,24 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     }
   };
 
+  let loadingRefs = false;
+
+  const loadRefs = async (): Promise<void> => {
+    if (loadingRefs) return;
+    loadingRefs = true;
+
+    try {
+      applyRefs(state, await listRefs(repo.root));
+      branchList.setRefs(state.branchRefs, state.branchSelected);
+      tagList.setRefs(state.tagRefs, state.tagSelected);
+    } catch (error) {
+      setStatus(state, 'error', errorMessage(error));
+    } finally {
+      loadingRefs = false;
+      tui.requestRender();
+    }
+  };
+
   const focusActivePane = (): void => {
     if (state.mode === 'files') {
       tui.setFocus(state.treeView === 'file' ? filePane : tree);
@@ -438,6 +504,16 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       }
 
       tui.setFocus(state.scriptView === 'run' ? runPane : scriptList);
+      return;
+    }
+
+    if (state.gitView === 'branches') {
+      tui.setFocus(branchList);
+      return;
+    }
+
+    if (state.gitView === 'tags') {
+      tui.setFocus(tagList);
       return;
     }
 
@@ -667,6 +743,71 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
 
     if (tab === 'scripts') void loadScripts();
     if (tab === 'worktrees') void loadWorktrees();
+    if (tab === 'git') void loadRefs();
+  };
+
+  const switchGitView = (view: GitView): void => {
+    if (state.gitView === view) return;
+
+    setGitView(state, view);
+    gitViews.setActive(view);
+    focusActivePane();
+    tui.requestRender();
+
+    if (view !== 'changes') void loadRefs();
+  };
+
+  const checkoutSelected = async (view: RefView, ref: Ref): Promise<void> => {
+    if (busy > 0) {
+      setStatus(state, 'neutral', CHECKOUT_BUSY);
+      tui.requestRender();
+      return;
+    }
+
+    if (ref.current) {
+      setStatus(state, 'neutral', `already on ${ref.shortName}`);
+      tui.requestRender();
+      return;
+    }
+
+    await withBusy(async () => {
+      let status: Status;
+
+      try {
+        status = await readStatus(cwd);
+      } catch (error) {
+        setStatus(state, 'error', errorMessage(error));
+        tui.requestRender();
+        return;
+      }
+
+      if (status.entries.length > 0) {
+        setStatus(state, 'error', CHECKOUT_DIRTY);
+        tui.requestRender();
+        return;
+      }
+
+      let result: GitResult;
+
+      try {
+        result = await checkoutRef(cwd, ref);
+      } catch (error) {
+        setStatus(state, 'error', errorMessage(error));
+        tui.requestRender();
+        return;
+      }
+
+      if (result.code !== 0) {
+        setStatus(state, 'error', checkoutFailureLine(result));
+        tui.requestRender();
+        return;
+      }
+
+      selectRef(state, view, ref.shortName);
+      await reload();
+      setStatus(state, 'success', checkoutMessage(ref, state.branch));
+      tui.requestRender();
+    });
   };
 
   const openFile = (path: string): void => {
@@ -692,6 +833,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
       watcher?.setIgnoredDirs(status.ignored);
       list.setFiles(state.files, state.staged, state.selected);
       if (options.auto !== true) clearStatus(state);
+      if (state.mode === 'git' && state.gitView !== 'changes') await loadRefs();
       if (state.mode === 'git' && state.view === 'diff') await diff.reload();
       if (state.mode === 'files') await reloadTree();
       if (state.mode === 'scripts') await loadScripts();
@@ -1114,11 +1256,23 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     createLayout({
       tabBar: tabs,
       header,
+      gitViews: { pane: gitViews, visible: () => state.mode === 'git' },
       tree: { pane: tree, visible: () => state.mode === 'files' && state.treeView === 'tree' },
       filePane: { pane: filePane.view, visible: () => state.mode === 'files' && state.treeView === 'file' },
-      list: { pane: list, visible: () => state.mode === 'git' && state.view === 'list' },
-      diff: { pane: diff.view, visible: () => state.mode === 'git' && state.view === 'diff' },
-      log: { pane: log.view, visible: () => state.mode === 'git' && state.view === 'log' },
+      list: {
+        pane: list,
+        visible: () => state.mode === 'git' && state.gitView === 'changes' && state.view === 'list',
+      },
+      branchList: { pane: branchList, visible: () => state.mode === 'git' && state.gitView === 'branches' },
+      tagList: { pane: tagList, visible: () => state.mode === 'git' && state.gitView === 'tags' },
+      diff: {
+        pane: diff.view,
+        visible: () => state.mode === 'git' && state.gitView === 'changes' && state.view === 'diff',
+      },
+      log: {
+        pane: log.view,
+        visible: () => state.mode === 'git' && state.gitView === 'changes' && state.view === 'log',
+      },
       scriptList: { pane: scriptList, visible: () => state.mode === 'scripts' && state.scriptView === 'list' },
       scriptRun: { pane: runPane.view, visible: () => state.mode === 'scripts' && state.scriptView === 'run' },
       worktreeList: { pane: worktreeList, visible: () => state.mode === 'worktrees' },
@@ -1236,6 +1390,38 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
 
         if (matchesKey(data, 'r')) {
           void reload();
+          return { consume: true };
+        }
+
+        return undefined;
+      }
+
+      if (state.mode !== 'git') return undefined;
+
+      if (matchesKey(data, 'h')) {
+        switchGitView(cycleGitView(state.gitView, -1));
+        return { consume: true };
+      }
+
+      if (matchesKey(data, 'l')) {
+        switchGitView(cycleGitView(state.gitView, 1));
+        return { consume: true };
+      }
+
+      if (state.gitView !== 'changes') {
+        if (matchesKey(data, 'q')) {
+          quit();
+          return { consume: true };
+        }
+
+        if (matchesKey(data, 'r')) {
+          void loadRefs();
+          return { consume: true };
+        }
+
+        if (matchesKey(data, 'escape')) {
+          clearStatus(state);
+          tui.requestRender();
           return { consume: true };
         }
 

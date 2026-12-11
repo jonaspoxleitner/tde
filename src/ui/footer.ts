@@ -23,6 +23,7 @@ const TREE_HINTS = 'enter open · o open · ←/→ fold · tab git · r refresh
 const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · o open · tab git · q quit';
 const WORKTREES_HINTS = 'n new worktree · o open · j/k move · tab files · r refresh · q quit';
 const SCRIPTS_HINTS = 'enter args · j/k move · tab files · r rescan · q quit';
+const REF_HINTS = 'enter checkout · j/k move · h/l section · r refresh · q quit';
 const ARGS_HINTS = 'enter run · esc close';
 const ARGS_HINTS_COMPLETE = 'enter run · tab complete · esc close';
 const CREATE_HINTS = 'enter create · esc close';
@@ -106,7 +107,7 @@ export class Footer implements Component, Focusable {
   }
 
   private boxVisible(): boolean {
-    return this.state.mode === 'git' && this.state.view === 'list';
+    return this.state.mode === 'git' && this.state.gitView === 'changes' && this.state.view === 'list';
   }
 
   private argsVisible(): boolean {
@@ -136,6 +137,7 @@ export class Footer implements Component, Focusable {
       return this.state.scriptView === 'run' ? RUN_HINTS : SCRIPTS_HINTS;
     }
 
+    if (this.state.gitView === 'branches' || this.state.gitView === 'tags') return REF_HINTS;
     if (this.state.view === 'diff') return DIFF_HINTS;
     if (this.state.view === 'log') return LOG_HINTS;
     if (this.state.suggesting) return SUGGEST_HINTS;

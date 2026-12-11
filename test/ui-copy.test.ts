@@ -4,6 +4,7 @@ import test from 'node:test';
 import { visibleWidth, type TuiMouseEvent } from '@earendil-works/pi-tui';
 
 import type { StatusEntry } from '../src/git.ts';
+import type { Ref, RefKind } from '../src/refs.ts';
 import {
   applyStatus,
   clearStatus,
@@ -38,6 +39,7 @@ const TREE_HINTS_OFF = 'enter open · ←/→ fold · tab git · r refresh · q 
 const FILE_HINTS = 'esc back · j/k scroll · pageup/pagedown page · o open · tab git · q quit';
 const FILE_HINTS_OFF = 'esc back · j/k scroll · pageup/pagedown page · tab git · q quit';
 const SCRIPTS_HINTS = 'enter args · j/k move · tab files · r rescan · q quit';
+const REF_HINTS = 'enter checkout · j/k move · h/l section · r refresh · q quit';
 const ARGS_HINTS = 'enter run · esc close';
 const ARGS_HINTS_COMPLETE = 'enter run · tab complete · esc close';
 const RUN_HINTS = 'esc back/cancel · j/k scroll · pageup/pagedown page';
@@ -54,6 +56,18 @@ function modified(path: string): StatusEntry {
 
 function staged(path: string): StatusEntry {
   return { path, index: 'M', worktree: '.', untracked: false };
+}
+
+function ref(shortName: string, kind: RefKind, extra: Partial<Ref> = {}): Ref {
+  return {
+    name: `refs/${kind}/${shortName}`,
+    shortName,
+    kind,
+    sha: '1111111',
+    current: false,
+    upstream: null,
+    ...extra,
+  };
 }
 
 function stateWith(entries: StatusEntry[]): AppState {
@@ -306,6 +320,17 @@ test('hint lines truncate at narrow widths', () => {
       assert.ok(visibleWidth(line) <= width, `${mode} width ${width}: "${stripAnsi(line)}"`);
     }
   }
+
+  state.mode = 'git';
+
+  for (const gitView of ['branches', 'tags'] as const) {
+    state.gitView = gitView;
+
+    for (const width of [20, 30, 80, 120]) {
+      const line = footerLines(state, width).at(-1) ?? '';
+      assert.ok(visibleWidth(line) <= width, `${gitView} width ${width}: "${stripAnsi(line)}"`);
+    }
+  }
 });
 
 test('status messages are painted by tone and cleared to neutral', () => {
@@ -471,6 +496,58 @@ test('the create bar stays hidden outside the worktrees tab', () => {
 
   assert.equal(scriptFooter.height, 2);
   assert.deepEqual(scriptFooter.render(120).map(stripAnsi), ['', ` ${SCRIPTS_HINTS}`]);
+});
+
+test('the branches and tags sub-tabs count their refs and name their own keys', () => {
+  const state = stateWith([modified('a.txt')]);
+
+  state.gitView = 'branches';
+  assert.equal(hintLine(state), REF_HINTS);
+  assert.equal(focusedHintLine(state), REF_HINTS);
+  assert.deepEqual(plainFooter(state), ['', ` ${REF_HINTS}`]);
+  assert.deepEqual(renderLines(headerFor(state), 80), [' tde · 0 branches']);
+
+  state.branchRefs = [ref('main', 'branch', { current: true }), ref('feat/x', 'branch'), ref('origin/main', 'remote')];
+  assert.deepEqual(renderLines(headerFor(state), 80), [' tde · 3 branches']);
+
+  state.gitView = 'tags';
+  assert.equal(hintLine(state), REF_HINTS);
+  assert.deepEqual(plainFooter(state), ['', ` ${REF_HINTS}`]);
+  assert.deepEqual(renderLines(headerFor(state), 80), [' tde · 0 tags']);
+
+  state.tagRefs = [ref('v1', 'tag')];
+  assert.deepEqual(renderLines(headerFor(state), 80), [' tde · 1 tag']);
+});
+
+test('the commit box stays hidden in the branches and tags sub-tabs', () => {
+  const state = stateWith([modified('a.txt')]);
+  state.view = 'list';
+
+  for (const gitView of ['changes', 'branches', 'tags'] as const) {
+    state.gitView = gitView;
+
+    const footer = footerFor(state);
+    const rows = footer.render(120).map(stripAnsi);
+
+    assert.equal(footer.height, gitView === 'changes' ? 5 : 2, gitView);
+    assert.equal(
+      rows.some((row) => row.startsWith('─')),
+      gitView === 'changes',
+      JSON.stringify(rows),
+    );
+    assert.equal(rows.at(-1)?.trim(), gitView === 'changes' ? LIST_HINTS : REF_HINTS);
+  }
+});
+
+test('the branches header truncates its count at narrow widths', () => {
+  const state = stateWith([modified('a.txt')]);
+  state.gitView = 'branches';
+  state.branchRefs = [ref('main', 'branch', { current: true })];
+
+  for (const width of [8, 12, 20, 40, 80]) {
+    const [line = ''] = renderLines(headerFor(state), width);
+    assert.ok(visibleWidth(line) <= width, `width ${width}: "${line}"`);
+  }
 });
 
 test('the scripts tab names its own keys and never shows the commit box', () => {

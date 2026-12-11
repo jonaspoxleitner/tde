@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type { Status, StatusEntry } from '../src/git.ts';
+import type { Ref, RefKind } from '../src/refs.ts';
 import {
+  applyRefs,
   applyStatus,
   applyWorktrees,
   closeArgs,
@@ -12,9 +14,11 @@ import {
   openArgs,
   openCreate,
   openFileInTree,
+  selectRef,
   selectScript,
   selectTree,
   selectWorktree,
+  setGitView,
   setMode,
   setScriptArgs,
   showScriptList,
@@ -59,6 +63,18 @@ function stateWith(entries: StatusEntry[], selected: number): AppState {
 
 function worktree(path: string, branch: string | null, extra: Partial<Worktree> = {}): Worktree {
   return { path, head: '1111111', branch, main: false, locked: null, prunable: null, bare: false, ...extra };
+}
+
+function ref(shortName: string, kind: RefKind, extra: Partial<Ref> = {}): Ref {
+  return {
+    name: `refs/${kind}/${shortName}`,
+    shortName,
+    kind,
+    sha: '1111111',
+    current: false,
+    upstream: null,
+    ...extra,
+  };
 }
 
 test('refresh copies branch, ahead, behind and staged state', () => {
@@ -291,4 +307,81 @@ test('the create bar opens and closes on its own flag', () => {
 
   closeCreate(state);
   assert.equal(state.createOpen, false);
+});
+
+test('the git tab starts on Changes with no refs and no selection', () => {
+  const state = createState();
+
+  assert.equal(state.gitView, 'changes');
+  assert.deepEqual(state.branchRefs, []);
+  assert.deepEqual(state.tagRefs, []);
+  assert.equal(state.branchSelected, null);
+  assert.equal(state.tagSelected, null);
+
+  setGitView(state, 'branches');
+  assert.equal(state.gitView, 'branches');
+
+  setMode(state, 'files');
+  setMode(state, 'git');
+  assert.equal(state.gitView, 'branches');
+});
+
+test('applyRefs splits branches and remotes from tags', () => {
+  const state = createState();
+
+  applyRefs(state, [ref('main', 'branch', { current: true }), ref('origin/main', 'remote'), ref('v1', 'tag')]);
+
+  assert.deepEqual(
+    state.branchRefs.map((entry) => entry.shortName),
+    ['main', 'origin/main'],
+  );
+  assert.deepEqual(
+    state.tagRefs.map((entry) => entry.shortName),
+    ['v1'],
+  );
+});
+
+test('applyRefs starts on the current branch and the first tag', () => {
+  const state = createState();
+
+  applyRefs(state, [
+    ref('feat', 'branch'),
+    ref('main', 'branch', { current: true }),
+    ref('v2', 'tag'),
+    ref('v1', 'tag'),
+  ]);
+
+  assert.equal(state.branchSelected, 'main');
+  assert.equal(state.tagSelected, 'v2');
+});
+
+test('applyRefs keeps the selected refs across a reload and falls back when one disappears', () => {
+  const state = createState();
+
+  applyRefs(state, [ref('main', 'branch', { current: true }), ref('feat', 'branch'), ref('v1', 'tag')]);
+  selectRef(state, 'branches', 'feat');
+  selectRef(state, 'tags', 'v1');
+
+  applyRefs(state, [ref('feat', 'branch'), ref('main', 'branch', { current: true }), ref('v1', 'tag')]);
+  assert.equal(state.branchSelected, 'feat');
+  assert.equal(state.tagSelected, 'v1');
+
+  applyRefs(state, [ref('main', 'branch', { current: true })]);
+  assert.equal(state.branchSelected, 'main');
+  assert.equal(state.tagSelected, null);
+});
+
+test('selectRef records a selection per view and applyRefs on an empty list clears it', () => {
+  const state = createState();
+
+  selectRef(state, 'branches', 'feat');
+  selectRef(state, 'tags', 'v1');
+
+  assert.equal(state.branchSelected, 'feat');
+  assert.equal(state.tagSelected, 'v1');
+
+  applyRefs(state, []);
+
+  assert.equal(state.branchSelected, null);
+  assert.equal(state.tagSelected, null);
 });

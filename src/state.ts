@@ -1,9 +1,13 @@
 import { indexHasChanges, readStatus, type Status, type StatusEntry } from './git.ts';
+import type { Ref } from './refs.ts';
+import type { GitView } from './ui/git-views.ts';
 import type { Worktree } from './worktrees.ts';
 
 export type View = 'list' | 'diff' | 'log';
 
 export type Mode = 'git' | 'files' | 'worktrees' | 'scripts';
+
+export type RefView = 'branches' | 'tags';
 
 export type ScriptView = 'list' | 'run';
 
@@ -22,6 +26,11 @@ export type AppState = {
   selected: number;
   view: View;
   mode: Mode;
+  gitView: GitView;
+  branchRefs: Ref[];
+  tagRefs: Ref[];
+  branchSelected: string | null;
+  tagSelected: string | null;
   treeExpanded: Set<string>;
   treeSelected: string | null;
   treeView: TreeView;
@@ -51,6 +60,11 @@ export function createState(options: { inWorktree: boolean } = { inWorktree: fal
     selected: 0,
     view: 'list',
     mode: 'files',
+    gitView: 'changes',
+    branchRefs: [],
+    tagRefs: [],
+    branchSelected: null,
+    tagSelected: null,
     treeExpanded: new Set(),
     treeSelected: null,
     treeView: 'tree',
@@ -71,6 +85,19 @@ export function createState(options: { inWorktree: boolean } = { inWorktree: fal
 
 export function setMode(state: AppState, mode: Mode): void {
   state.mode = mode;
+}
+
+export function setGitView(state: AppState, view: GitView): void {
+  state.gitView = view;
+}
+
+export function selectRef(state: AppState, view: RefView, shortName: string | null): void {
+  if (view === 'branches') {
+    state.branchSelected = shortName;
+    return;
+  }
+
+  state.tagSelected = shortName;
 }
 
 export function selectTree(state: AppState, path: string | null): void {
@@ -195,4 +222,21 @@ export function applyWorktrees(state: AppState, worktrees: Worktree[]): void {
 
   state.worktrees = worktrees;
   state.worktreeSelected = selectionAfter(worktrees, path, state.worktreeSelected);
+}
+
+function keepSelectedRef(refs: readonly Ref[], selected: string | null): string | null {
+  const kept = refs.find((ref) => ref.shortName === selected);
+  if (kept !== undefined) return kept.shortName;
+
+  const current = refs.find((ref) => ref.current);
+  if (current !== undefined) return current.shortName;
+
+  return refs[0]?.shortName ?? null;
+}
+
+export function applyRefs(state: AppState, refs: readonly Ref[]): void {
+  state.branchRefs = refs.filter((ref) => ref.kind !== 'tag');
+  state.tagRefs = refs.filter((ref) => ref.kind === 'tag');
+  state.branchSelected = keepSelectedRef(state.branchRefs, state.branchSelected);
+  state.tagSelected = keepSelectedRef(state.tagRefs, state.tagSelected);
 }

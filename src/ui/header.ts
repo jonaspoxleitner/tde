@@ -36,6 +36,8 @@ export class Header implements Component {
     if (this.state.mode === 'files') return [truncateToWidth(this.filesLine(), width, '…')];
     if (this.state.mode === 'worktrees') return [truncateToWidth(this.worktreesLine(), width, '…')];
     if (this.state.mode === 'scripts') return [truncateToWidth(this.scriptsLine(), width, '…')];
+    if (this.state.gitView === 'branches') return [truncateToWidth(this.branchesLine(), width, '…')];
+    if (this.state.gitView === 'tags') return [truncateToWidth(this.tagsLine(), width, '…')];
 
     const line = this.state.view === 'diff' ? this.diffLine() : this.listLine(width);
     return [truncateToWidth(line, width, '…')];
@@ -76,6 +78,18 @@ export class Header implements Component {
     const capped = truncated ? ` ${meta('·')} ${label('truncated')}` : '';
 
     return ` ${value(this.options.repoName)} ${meta('·')} ${shell} ${meta('·')} ${make}${capped}`;
+  }
+
+  private branchesLine(): string {
+    const count = this.state.branchRefs.length;
+
+    return ` ${value(this.options.repoName)} ${meta('·')} ${accent(String(count))} ${label(count === 1 ? 'branch' : 'branches')}`;
+  }
+
+  private tagsLine(): string {
+    const count = this.state.tagRefs.length;
+
+    return ` ${value(this.options.repoName)} ${meta('·')} ${accent(String(count))} ${label(count === 1 ? 'tag' : 'tags')}`;
   }
 
   private listLine(width: number): string {

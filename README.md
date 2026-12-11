@@ -43,6 +43,8 @@ PNG, JPEG, GIF and WebP files are previewed as images instead of `binary file (s
 
 ## The Git tab
 
+A sub-tab row sits directly below the top tabs: ` Changes | Branches | Tags`. It is one row tall, starts at the same left edge as the top row and uses the same `|` separators, so the two share one gutter and the header moves beneath them. `Changes` is the status list with its diff and log views, `Branches` lists local and remote branches, and `Tags` lists tags. `h` and `l` move between the three and wrap, and clicking a sub-tab label selects it.
+
 The file list shows what `git status` reports, with untracked files grouped under `untracked (N)`. `space` stages or unstages the selected file, `a` stages every change, and `enter` opens the file's diff. A click on a row's checkbox stages it; a click anywhere else on the row opens its diff, and the mouse wheel moves the cursor. Staged state always comes from `git status`, so a `git add` in another pane shows up on `r`. A clean working tree renders `✓ nothing to commit`.
 
 The diff view numbers the lines from the correct side of the change and marks additions and deletions by color. `j`/`k` and the page keys scroll it, `esc` or `backspace` returns to the list, and `c` returns to the list with the commit box focused, so a message can be written mid-review.
@@ -67,6 +69,14 @@ The staged diff goes to whatever provider `pi` is configured with, and `pi` runs
 | `TDE_AI_CMD`        | `pi`    | The command to run for a suggestion                                              |
 | `TDE_AI_ARGS`       | empty   | Extra arguments, whitespace-split, appended to `--print --no-session --no-tools` |
 | `TDE_AI_TIMEOUT_MS` | `90000` | How long a suggestion may take before it is abandoned                            |
+
+### Branches and tags
+
+`Branches` lists branches in git's own `refname` order, local ones under `local branches (N)` and remote ones under `remote branches (N)`; a heading appears only for a kind that is present, and only when the list holds both, so a repository with local branches alone renders a plain list. `Tags` lists tags the same way, and since tags are the only kind there it never shows a heading. Every row carries the ref's 7-character short sha, `current` on the branch that is checked out, and the upstream when git reports one, as in `→ main  4a1c9f2 · current · origin/main`. A name that does not fit is truncated with `…`, and the sha and flags are dropped before the name is, so the row still names the ref. `origin/HEAD` is never listed, because it only points at another ref; `git for-each-ref` reports it as a symref and the list skips it.
+
+`enter` checks the selection out: a local branch with `git switch <branch>`, a remote through the local branch named after its first slash — `git switch <name>` when that branch already exists, `git switch --create <name> --track <remote>` when it does not — and a tag detached with `git switch --detach <tag>`. The branch that is already current is left alone and reads `already on <name>`. A checkout runs only when a fresh `git status` reports nothing at all, so a modified, staged, untracked or conflicted path refuses it with `working tree has changes — commit or discard first`; the read is made when `enter` is pressed rather than taken from the last refresh, so an edit made in another pane cannot slip through. A second checkout while one is running is refused with `a checkout is already in progress`. A failure, such as a branch that another worktree has checked out, changes nothing and puts git's first line on the status line in the error tone. On success the whole pane reloads, `Changes` reports the new branch — `detached at <sha>` after a tag — and the status line reads `checked out <name>`, `checked out <name> tracking <remote>`, or `checked out tag <name> (detached HEAD)`.
+
+Entering the tab, entering a sub-tab, `r`, and a watcher event while `Branches` or `Tags` is active all re-run `git for-each-ref`, and a checkout reloads it too. A reload keeps the cursor on the same ref when it still exists, and an empty list renders `no branches found · press r to refresh` or `no tags found · press r to refresh`. A click on a row selects it and the mouse wheel moves the cursor, but only `enter` checks a ref out, so a stray click cannot move the branch. The staging, committing, suggesting, pulling, pushing and Zed keys belong to `Changes`, so `space`, `a`, `c`, `g`, `p`, `P` and `o` do nothing in either ref list, and the commit box never appears there.
 
 ## The Worktrees tab
 
@@ -122,9 +132,9 @@ It exits 0 after printing. Outside a repository it writes one error line to stde
 
 ## Keys
 
-The pane opens on the `Files` tab. `tab` moves `Files` → `Git` → `Worktrees` → `Scripts` and wraps, `shift+tab` reverses, and both work from any tab's panes; inside a linked worktree the `Worktrees` tab does not exist, so the two step straight between `Git` and `Scripts` in both directions. Switching back restores the view that tab was left in: the `Git` tab keeps its file list, diff, and log, and the `Scripts` tab keeps its list, its selection, and the arguments typed so far. Clicking a tab label works too, and a label that is not shown cannot be clicked. `ctrl+shift+f` searches what the pane is showing (`enter` next match, `esc` closes), and `q` or `ctrl+c` quits from any tab.
+The pane opens on the `Files` tab. `tab` moves `Files` → `Git` → `Worktrees` → `Scripts` and wraps, `shift+tab` reverses, and both work from any tab's panes; inside a linked worktree the `Worktrees` tab does not exist, so the two step straight between `Git` and `Scripts` in both directions. Inside `Git`, `h` and `l` move between `Changes`, `Branches` and `Tags` and wrap, from any of the tab's views, so `tab` keeps its single meaning. Switching back restores the view that tab was left in: the `Git` tab keeps its sub-tab, its file list, diff, and log, and the `Scripts` tab keeps its list, its selection, and the arguments typed so far. Clicking a tab label works too, and a label that is not shown cannot be clicked. `ctrl+shift+f` searches what the pane is showing (`enter` next match, `esc` closes), and `q` or `ctrl+c` quits from any tab.
 
-The last row of the pane is a hint row, and each view names its own keys there: `space stage · a all · c commit · enter diff · o open · tab files · p pull · P push · q quit` in the list, `esc back · j/k scroll · pageup/pagedown page · o open · tab files · p pull · P push · q quit` in a diff, `esc/q back · j/k scroll · pageup/pagedown page` in the log, `enter open · o open · ←/→ fold · tab git · r refresh · q quit` in the tree, `esc back · j/k scroll · pageup/pagedown page · o open · tab git · q quit` in a preview, `enter args · j/k move · tab files · r rescan · q quit` in the script list, `enter run · esc close` in the args bar — `enter run · tab complete · esc close` while the open entry has make variables — `esc back/cancel · j/k scroll · pageup/pagedown page` in the run view, and `n new worktree · o open · j/k move · tab files · r refresh · q quit` in the worktree list — `enter create · esc close` in its branch bar. The hint row follows the view rather than the focus, so `enter commit · shift+enter newline · esc cancel · ctrl+g suggest` appears only while the commit box is focused in the list, `esc cancel · suggesting commit message…` while a suggestion runs, and a printable key in a diff, the log, or the `Files` tab never opens the box. `o open` is the one hint that can leave: with the feature off it is dropped from all five rows, and the rest of the row keeps its order.
+The last row of the pane is a hint row, and each view names its own keys there: `space stage · a all · c commit · enter diff · o open · tab files · p pull · P push · q quit` in the list, `esc back · j/k scroll · pageup/pagedown page · o open · tab files · p pull · P push · q quit` in a diff, `esc/q back · j/k scroll · pageup/pagedown page` in the log, `enter checkout · j/k move · h/l section · r refresh · q quit` in the branch and tag lists, `enter open · o open · ←/→ fold · tab git · r refresh · q quit` in the tree, `esc back · j/k scroll · pageup/pagedown page · o open · tab git · q quit` in a preview, `enter args · j/k move · tab files · r rescan · q quit` in the script list, `enter run · esc close` in the args bar — `enter run · tab complete · esc close` while the open entry has make variables — `esc back/cancel · j/k scroll · pageup/pagedown page` in the run view, and `n new worktree · o open · j/k move · tab files · r refresh · q quit` in the worktree list — `enter create · esc close` in its branch bar. The hint row follows the view rather than the focus, so `enter commit · shift+enter newline · esc cancel · ctrl+g suggest` appears only while the commit box is focused in the list, `esc cancel · suggesting commit message…` while a suggestion runs, and a printable key in a diff, the log, a ref list, or the `Files` tab never opens the box. `o open` is the one hint that can leave: with the feature off it is dropped from all five rows, and the rest of the row keeps its order.
 
 The status line sits directly above the hint row with no blank row between them, in the list the commit box sits directly above the status line, in the script list the args bar does, and in the worktree list the branch bar does. A document longer than the pane scrolls inside it: the tab bar, the header, the status line and the hint row keep their rows, so a 300-line preview or diff never clips the hint row or the pane's own last row.
 
@@ -205,6 +215,23 @@ The commit message box (file list only):
 | `alt+enter`             | Start a new line, unless the terminal sends `esc` and `enter` apart |
 | `ctrl+g`                | Suggest a message for what is staged, replacing the draft           |
 | `esc`                   | Cancel, keeping the draft for the next `c`                          |
+
+The Git tab — branch and tag lists:
+
+| Key                      | Action                        |
+| ------------------------ | ----------------------------- |
+| `j` / `k`, `↓` / `↑`     | Move the cursor               |
+| `home` / `end`           | Jump to the first or last ref |
+| `pageup` / `pagedown`    | Move one window               |
+| `ctrl+home` / `ctrl+end` | Jump to the first or last ref |
+| `enter`                  | Check out the selected ref    |
+| `h` / `l`                | Previous or next Git sub-tab  |
+| `r`                      | Re-run `git for-each-ref`     |
+| `tab`, `shift+tab`       | Next or previous tab          |
+| `esc`                    | Clear the status line         |
+| `q`, `ctrl+c`            | Quit                          |
+
+A click on a row selects it and never checks it out, and the mouse wheel moves the cursor.
 
 The Worktrees tab — worktree list:
 
@@ -294,7 +321,7 @@ The palette is pi's own (`okhsl` values from the dark and light themes), resolve
 
 ## Out of scope
 
-Hunk and line staging, side-by-side text diff, branch switching, log and graph views, stash, merge and rebase strategies, force push, amend, editing files in the pane, agent integration, a config file, themes, remote or server mode, and Windows. The Scripts tab runs with no PTY, so interactive or prompting scripts have no terminal and stdin reads nothing, and arguments are remembered for the session rather than across sessions. Editing a script in the pane, filtering the script list, and `package.json` scripts are out of scope too. So are removing a worktree, switching the pane to another checkout, and running `pub get` in a new one: `pub get` is Flutter-only and a streamed command belongs to the `Scripts` tab.
+Hunk and line staging, side-by-side text diff, log and graph views, stash, merge and rebase strategies, force push, amend, editing files in the pane, agent integration, a config file, themes, remote or server mode, and Windows. The Scripts tab runs with no PTY, so interactive or prompting scripts have no terminal and stdin reads nothing, and arguments are remembered for the session rather than across sessions. Editing a script in the pane, filtering the script list, and `package.json` scripts are out of scope too. So are removing a worktree, switching the pane to another checkout, and running `pub get` in a new one: `pub get` is Flutter-only and a streamed command belongs to the `Scripts` tab.
 
 ## Development
 
