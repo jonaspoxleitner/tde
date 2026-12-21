@@ -13,7 +13,8 @@ import { CommitBox, type CommitBoxOptions } from './commit.ts';
 
 const BELOW_MESSAGE_ROWS = 2;
 
-const LIST_HINTS = 'space stage · a all · c commit · enter diff · o open · tab files · p pull · P push · q quit';
+const LIST_HINTS =
+  'space stage · a all · A unstage · c commit · enter diff · o open · tab files · p pull · P push · q quit';
 const DIFF_HINTS = 'esc back · j/k scroll · pageup/pagedown page · o open · tab files · p pull · P push · q quit';
 const COMMIT_HINTS = 'enter commit · shift+enter newline · esc cancel';
 const SUGGEST_HINT = 'ctrl+g suggest';

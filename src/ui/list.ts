@@ -17,6 +17,7 @@ export type FileListOptions = {
   onOpen?: (path: string) => void;
   onToggle?: (path: string) => void;
   onStageAll?: () => void;
+  onUnstageAll?: () => void;
   onMove?: (index: number) => void;
 };
 
@@ -79,6 +80,7 @@ export class FileList implements Component {
   onOpen?: (path: string) => void;
   onToggle?: (path: string) => void;
   onStageAll?: () => void;
+  onUnstageAll?: () => void;
   onMove?: (index: number) => void;
 
   private readonly visibleRows: () => number;
@@ -92,6 +94,7 @@ export class FileList implements Component {
     this.onOpen = options.onOpen;
     this.onToggle = options.onToggle;
     this.onStageAll = options.onStageAll;
+    this.onUnstageAll = options.onUnstageAll;
     this.onMove = options.onMove;
   }
 
@@ -217,6 +220,11 @@ export class FileList implements Component {
 
     if (matchesKey(data, 'a')) {
       this.onStageAll?.();
+      return;
+    }
+
+    if (matchesKey(data, 'shift+a')) {
+      this.onUnstageAll?.();
       return;
     }
 

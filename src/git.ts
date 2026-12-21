@@ -366,6 +366,11 @@ export async function stageAll(cwd: string): Promise<GitResult> {
   return asResult(await runGit(root, ['add', '-A']));
 }
 
+export async function unstageAll(cwd: string): Promise<GitResult> {
+  const root = await repoRoot(cwd);
+  return asResult(await runGit(root, ['reset', '-q']));
+}
+
 export async function commit(cwd: string, message: string): Promise<CommitResult> {
   const root = await repoRoot(cwd);
   const result = await runGit(root, ['commit', '-F', '-'], { stdin: message, mergeOutput: true });

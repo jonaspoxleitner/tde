@@ -18,6 +18,7 @@ import {
   stageAll,
   stagedDiff,
   unstage,
+  unstageAll,
   type CommitResult,
   type GitResult,
   type Status,
@@ -299,6 +300,7 @@ async function runPane(cwd: string, state: AppState, repo: Status, watching: boo
     onOpen: (path) => openDiff(path),
     onToggle: (path) => toggleStaged(path),
     onStageAll: () => void mutate(() => stageAll(cwd), 'could not stage every file', 'staged all changes'),
+    onUnstageAll: () => void mutate(() => unstageAll(cwd), 'could not unstage every file', 'unstaged all changes'),
   });
 
   const diff = new DiffPane({

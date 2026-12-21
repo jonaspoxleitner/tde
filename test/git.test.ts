@@ -17,6 +17,7 @@ import {
   stage,
   stageAll,
   unstage,
+  unstageAll,
   upstream,
   type Status,
   type StatusEntry,
@@ -331,6 +332,43 @@ test('stageAll stages every change including untracked files', async (t) => {
     assert.notEqual(entry.index, '.', `${entry.path} is still unstaged`);
     assert.equal(entry.untracked, false, `${entry.path} is still untracked`);
   }
+});
+
+test('unstageAll unstages every change including untracked files', async (t) => {
+  const repo = await makeRepo();
+  t.after(repo.cleanup);
+
+  await stageAll(repo.dir);
+  const result = await unstageAll(repo.dir);
+
+  assert.equal(result.code, 0);
+  const status = await readStatus(repo.dir);
+  for (const entry of status.entries) {
+    assert.equal(entry.index, entry.untracked ? '?' : '.', `${entry.path} is still staged`);
+    assert.equal(entry.worktree !== '.', true, `${entry.path} is missing worktree changes`);
+  }
+  assert.equal(entryFor(status, 'staged.txt').worktree, 'M');
+  assert.equal(entryFor(status, 'sub/renamed from.txt').worktree, 'D');
+  assert.equal(entryFor(status, 'sub/renamed to.txt').untracked, true);
+});
+
+test('unstageAll works on an unborn HEAD', async (t) => {
+  const repo = await makeUnbornRepo();
+  t.after(repo.cleanup);
+
+  await writeFile(join(repo.dir, 'first.txt'), 'hello\n');
+  await git(repo.dir, ['add', 'first.txt']);
+
+  const result = await unstageAll(repo.dir);
+
+  assert.equal(result.code, 0);
+  const status = await readStatus(repo.dir);
+  assert.deepEqual(entryFor(status, 'first.txt'), {
+    path: 'first.txt',
+    index: '?',
+    worktree: '?',
+    untracked: true,
+  });
 });
 
 test('commit reads its message from stdin and commits the index', async (t) => {

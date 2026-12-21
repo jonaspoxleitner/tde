@@ -27,8 +27,9 @@ import { FileList } from '../src/ui/list.ts';
 import { renderLines, stripAnsi } from './helpers/render.ts';
 import { stubTui } from './helpers/tui.ts';
 
-const LIST_HINTS = 'space stage · a all · c commit · enter diff · o open · tab files · p pull · P push · q quit';
-const LIST_HINTS_OFF = 'space stage · a all · c commit · enter diff · tab files · p pull · P push · q quit';
+const LIST_HINTS =
+  'space stage · a all · A unstage · c commit · enter diff · o open · tab files · p pull · P push · q quit';
+const LIST_HINTS_OFF = 'space stage · a all · A unstage · c commit · enter diff · tab files · p pull · P push · q quit';
 const DIFF_HINTS = 'esc back · j/k scroll · pageup/pagedown page · o open · tab files · p pull · P push · q quit';
 const DIFF_HINTS_OFF = 'esc back · j/k scroll · pageup/pagedown page · tab files · p pull · P push · q quit';
 const COMMIT_HINTS = 'enter commit · shift+enter newline · esc cancel · ctrl+g suggest';

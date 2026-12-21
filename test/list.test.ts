@@ -247,12 +247,13 @@ test('an empty working tree shows the clean line and a quit hint', () => {
   assert.deepEqual(rows(list, 80), [' ✓ nothing to commit', ' q quit']);
 });
 
-test('space toggles the selected file and a stages every file', () => {
+test('space toggles the selected file, a stages every file and A unstages every file', () => {
   const calls: string[] = [];
   const list = new FileList({
     visibleRows: () => 10,
     onToggle: (path) => calls.push(`toggle ${path}`),
     onStageAll: () => calls.push('stage all'),
+    onUnstageAll: () => calls.push('unstage all'),
   });
   list.setFiles([modified('a.txt'), modified('b.txt')], new Set(), 0);
 
@@ -260,8 +261,9 @@ test('space toggles the selected file and a stages every file', () => {
   list.handleInput('j');
   list.handleInput(' ');
   list.handleInput('a');
+  list.handleInput('A');
 
-  assert.deepEqual(calls, ['toggle a.txt', 'toggle b.txt', 'stage all']);
+  assert.deepEqual(calls, ['toggle a.txt', 'toggle b.txt', 'stage all', 'unstage all']);
 });
 
 test('a click on the checkbox column toggles instead of opening', () => {
